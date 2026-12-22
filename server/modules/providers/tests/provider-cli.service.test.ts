@@ -597,6 +597,29 @@ test('updateCli refuses while the provider is busy in a session and does not sta
   });
 });
 
+test('a CLAUDE_CLI_PATH into the Agent SDK\'s own binary package offers no update and never runs its updater', async () => {
+  await withIsolatedCliEnv(async (binDir) => {
+    // `claude update` run on this copy installs the new version elsewhere and
+    // renames the copy itself away, which leaves CLAUDE_CLI_PATH pointing at nothing.
+    const sdkPackageDir = path.join(binDir, 'node_modules', '@anthropic-ai', 'claude-agent-sdk-win32-x64');
+    await mkdir(sdkPackageDir, { recursive: true });
+    const claude = await createFakeCli(sdkPackageDir, 'claude');
+    await claude.set('version', '2.1.311 (Claude Code)\n');
+    process.env.CLAUDE_CLI_PATH = path.join(sdkPackageDir, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+    const service = createService();
+
+    const status = await service.getCliStatus('claude');
+    assert.equal(status.installed, true);
+    assert.equal(status.installedVersion, '2.1.311');
+    assert.equal(status.updateCommand, null);
+    assert.equal(status.updateUnavailableReason, 'bundled');
+    assert.equal(status.latestVersion, null);
+
+    await rejectsWithAppError(service.updateCli('claude'), 'PROVIDER_CLI_UPDATE_UNAVAILABLE', 400);
+    assert.equal(await claude.read('update-count'), null);
+  });
+});
+
 test('updateCli refuses when the CLI is not installed', async () => {
   await withIsolatedCliEnv(async () => {
     await rejectsWithAppError(createService().updateCli('cursor'), 'PROVIDER_CLI_NOT_INSTALLED', 409);

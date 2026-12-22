@@ -51,16 +51,33 @@ type CliUpdater = {
 /** The updater Codex uses when the server has no Codex of the user's own, only the bundled one. */
 const CODEX_NPM_INSTALL: CliUpdateCommand = { command: 'npm', args: ['install', '-g', '@openai/codex@latest'] };
 
+/**
+ * Whether `executablePath` is the Claude Code binary that the Agent SDK ships
+ * in its own npm packages (`@anthropic-ai/claude-agent-sdk-<platform>`), i.e.
+ * a copy inside CloudCLI's dependencies rather than a user's install. Its
+ * `claude update` installs the new version somewhere else and renames this
+ * copy away, so a CLAUDE_CLI_PATH that points here stops resolving.
+ */
+function isAgentSdkBundledClaude(executablePath: string): boolean {
+  const segments = executablePath.toLowerCase().split(/[\\/]+/);
+  return segments.some((segment, index) => (
+    segment === 'node_modules'
+    && segments[index + 1] === '@anthropic-ai'
+    && segments[index + 2]?.startsWith('claude-agent-sdk') === true
+  ));
+}
+
 // Each CLI updates itself with its own updater. That updater knows how it was
 // installed (npm, a native installer, Homebrew, ...), which a blanket
 // `npm install -g` does not: on a native or Homebrew install it would add a
 // second copy that PATH may not even pick.
 const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
   claude: {
-    // undefined only on Windows when no CLI resolves: the SDK then runs its bundled binary.
+    // undefined when chats run the SDK's bundled binary: on Windows when no CLI
+    // resolves, or when CLAUDE_CLI_PATH points into the SDK's own package.
     resolveUpdate: () => {
       const command = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
-      return command ? { command, args: ['update'] } : undefined;
+      return command && !isAgentSdkBundledClaude(command) ? { command, args: ['update'] } : undefined;
     },
     npmPackage: '@anthropic-ai/claude-code',
   },
