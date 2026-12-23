@@ -1,5 +1,6 @@
 import {
   Brain,
+  CornerDownRight,
   Eye,
   Languages,
   Mic,
@@ -41,6 +42,11 @@ const INPUT_SETTING_TOGGLES: PreferenceToggleItem[] = [
     key: 'sendByCtrlEnter',
     labelKey: 'quickSettings.sendByCtrlEnter',
     icon: Languages,
+  },
+  {
+    key: 'steerByDefault',
+    labelKey: 'quickSettings.steerByDefault',
+    icon: CornerDownRight,
   },
   {
     key: 'voiceEnabled',
@@ -103,6 +109,9 @@ export default function QuickSettingsContent({
         {renderToggleRows(inputSettingToggles)}
         <p className="ml-3 text-xs text-muted-foreground">
           {t('quickSettings.sendByCtrlEnterDescription')}
+        </p>
+        <p className="ml-3 text-xs text-muted-foreground">
+          {t('quickSettings.steerByDefaultDescription')}
         </p>
       </QuickSettingsSection>
     </div>

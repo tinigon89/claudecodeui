@@ -138,6 +138,8 @@ type ChatComposerProps = {
   placeholder: string;
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
+  /** The "Enter steers" UI preference; changes the hint and which send-menu row shows the Enter key. */
+  steerByDefault?: boolean;
 };
 
 /**
@@ -220,6 +222,7 @@ export default function ChatComposer({
   placeholder,
   isTextareaExpanded,
   sendByCtrlEnter,
+  steerByDefault = false,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -289,10 +292,14 @@ export default function ChatComposer({
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
   const canQueueDraft = isLoading && hasAnyInput;
+  // Enter steers only where the provider can take a message into the turn.
+  const enterSteers = steerByDefault && supportsSteering;
   const submitHint = canQueueDraft
-    ? hasQueuedDraft
-      ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
-      : t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
+    ? enterSteers
+      ? t('input.hintText.steer', { defaultValue: 'Enter to steer the running turn' })
+      : hasQueuedDraft
+        ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
+        : t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
     : sendByCtrlEnter
       ? t('input.hintText.ctrlEnter')
       : t('input.hintText.enter');
@@ -583,6 +590,7 @@ export default function ChatComposer({
                 supportsSideQuestions={supportsSideQuestions}
                 supportsSteering={supportsSteering}
                 sendByCtrlEnter={sendByCtrlEnter}
+                steerByDefault={steerByDefault}
                 onSelect={(choice) => {
                   if (choice === 'stop') {
                     onAbortSession();

@@ -15,7 +15,7 @@ import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
 
 const renderMenu = (
   state: 'responding' | 'background',
-  { supportsSteering = true, hasInput = true }: { supportsSteering?: boolean; hasInput?: boolean } = {},
+  { supportsSteering = true, hasInput = true, steerByDefault = false }: { supportsSteering?: boolean; hasInput?: boolean; steerByDefault?: boolean } = {},
 ) => {
   const onSelect = vi.fn<(choice: string) => void>();
   render(
@@ -24,6 +24,7 @@ const renderMenu = (
       hasInput={hasInput}
       supportsSideQuestions
       supportsSteering={supportsSteering}
+      steerByDefault={steerByDefault}
       onSelect={onSelect}
     />,
   );
@@ -80,4 +81,31 @@ test('without input, Steer is disabled like Queue', () => {
   assert.ok(steer.disabled || steer.getAttribute('aria-disabled') === 'true');
   fireEvent.click(steer);
   assert.equal(onSelect.mock.calls.length, 0);
+});
+
+// ----------------- "Enter steers" preference ------------
+
+const keyHint = (rowElement: HTMLElement) => rowElement.querySelector('kbd')?.textContent ?? null;
+
+test('with "Enter steers" on, the Enter hint moves from Queue to Steer', () => {
+  renderMenu('responding', { steerByDefault: true });
+  const menu = open();
+
+  assert.equal(keyHint(row(menu, 'Steer')), '↵');
+  assert.equal(keyHint(row(menu, 'Queue')), null);
+});
+
+test('with "Enter steers" off, Enter stays on Queue and Steer has no hint', () => {
+  renderMenu('responding');
+  const menu = open();
+
+  assert.equal(keyHint(row(menu, 'Queue')), '↵');
+  assert.equal(keyHint(row(menu, 'Steer')), null);
+});
+
+test('with "Enter steers" on but no steering support, Enter stays on Queue', () => {
+  renderMenu('responding', { steerByDefault: true, supportsSteering: false });
+  const menu = open();
+
+  assert.equal(keyHint(row(menu, 'Queue')), '↵');
 });

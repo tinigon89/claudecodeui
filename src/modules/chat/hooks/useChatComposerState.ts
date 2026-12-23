@@ -64,6 +64,12 @@ type UseChatComposerStateArgs = {
   sendByCtrlEnter?: boolean;
   /** From the capability matrix, like `supportsSideQuestions`: whether the provider can take a message into a running turn (`chat.steer`). Gates the send menu's Steer choice. */
   supportsSteering?: boolean;
+  /**
+   * The "Enter steers" UI preference: a submit that does not say how to treat
+   * a running turn (Enter, Ctrl+Enter) steers into it instead of queueing.
+   * The send menu's Queue and Steer rows always say so explicitly.
+   */
+  steerByDefault?: boolean;
   onSessionProcessing?: MarkSessionProcessing;
   /**
    * Invoked with the freshly allocated session id when the user sends the
@@ -132,6 +138,8 @@ type SubmitOptions = {
    * The send menu's Steer row: while a turn runs, send the message into it
    * (read at the agent's next tool call) instead of queueing it for after.
    * Falls through to the ordinary send when no turn is running any more.
+   * Left out, the `steerByDefault` preference decides; the menu's Queue row
+   * passes false so it queues whatever that preference says.
    */
   steerIntoTurn?: boolean;
 };
@@ -264,6 +272,7 @@ export function useChatComposerState({
   supportsSideQuestions = false,
   sendByCtrlEnter,
   supportsSteering = false,
+  steerByDefault = false,
   onSessionProcessing,
   onSessionEstablished,
   onFileOpen,
@@ -1284,9 +1293,10 @@ export function useChatComposerState({
         }
 
         // Steering sends the message into the running turn instead of after
-        // it, when the send menu asked for that and the provider can take it.
+        // it, when the send menu asked for that (or, for Enter, the
+        // `steerByDefault` preference does) and the provider can take it.
         // A slash command is a turn of its own, so it always waits in the queue.
-        const steersIntoTurn = submitOptions?.steerIntoTurn === true
+        const steersIntoTurn = (submitOptions?.steerIntoTurn ?? steerByDefault)
           && supportsSteering
           && Boolean(sessionKey)
           && !currentInput.trimStart().startsWith('/');
@@ -1578,6 +1588,7 @@ export function useChatComposerState({
       setIsUserScrolledUp,
       slashCommands,
       steerIntoRunningTurn,
+      steerByDefault,
       supportsSteering,
       refuseUnresolvedRouteSession,
       t,
@@ -1628,7 +1639,8 @@ export function useChatComposerState({
         await handleSubmit(createFakeSubmitEvent(), undefined, { steerIntoTurn: true });
         return;
       }
-      await handleSubmit(createFakeSubmitEvent(), undefined, { presetBackgroundChoice: choice });
+      // Queue and Send anyway never steer, whatever `steerByDefault` says.
+      await handleSubmit(createFakeSubmitEvent(), undefined, { presetBackgroundChoice: choice, steerIntoTurn: false });
     },
     [askSideQuestionAndClear, handleSubmit, sessionKey],
   );

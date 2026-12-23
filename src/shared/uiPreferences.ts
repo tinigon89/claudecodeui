@@ -13,6 +13,8 @@ export type UiPreferences = {
   showRawParameters: boolean;
   showThinking: boolean;
   sendByCtrlEnter: boolean;
+  /** While a turn runs, the send key steers the message into it instead of queueing it for after. */
+  steerByDefault: boolean;
   sidebarVisible: boolean;
   keepProjectsExpanded: boolean;
   voiceEnabled: boolean;
@@ -30,6 +32,7 @@ const DEFAULTS: UiPreferences = {
   showRawParameters: false,
   showThinking: true,
   sendByCtrlEnter: false,
+  steerByDefault: false,
   sidebarVisible: true,
   keepProjectsExpanded: false,
   voiceEnabled: false,

@@ -76,8 +76,10 @@
     "showRawParameters": "Show raw parameters",
     "showThinking": "Show thinking",
     "sendByCtrlEnter": "Send by Ctrl+Enter",
+    "steerByDefault": "Enter steers a running turn",
     "voiceEnabled": "Voice (mic + read aloud)",
     "sendByCtrlEnterDescription": "When enabled, pressing Ctrl+Enter will send the message instead of just Enter. This is useful for IME users to avoid accidental sends.",
+    "steerByDefaultDescription": "When enabled, sending while the agent is responding steers the message into that turn (read at its next tool call) instead of queueing it. Queue stays in the send menu.",
     "dragHandle": {
       "dragging": "Dragging handle",
       "closePanel": "Close settings panel",

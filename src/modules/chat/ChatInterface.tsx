@@ -53,6 +53,8 @@ type ChatInterfaceProps = {
   showRawParameters?: boolean;
   showThinking?: boolean;
   sendByCtrlEnter?: boolean;
+  /** The "Enter steers" UI preference: Enter sends into a running turn instead of queueing. */
+  steerByDefault?: boolean;
   externalMessageUpdate?: number;
   newSessionTrigger?: number;
   onTaskClick?: (...args: unknown[]) => void;
@@ -79,6 +81,7 @@ function ChatInterface({
   showRawParameters,
   showThinking,
   sendByCtrlEnter,
+  steerByDefault,
   externalMessageUpdate,
   newSessionTrigger,
   onShowAllTasks,
@@ -334,6 +337,7 @@ function ChatInterface({
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
+    steerByDefault,
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
@@ -772,6 +776,7 @@ function ChatInterface({
           placeholder={t('input.placeholder', { provider: selectedProviderLabel })}
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
+          steerByDefault={steerByDefault}
           supportsSideQuestions={supportsSideQuestions}
         />
         </div>

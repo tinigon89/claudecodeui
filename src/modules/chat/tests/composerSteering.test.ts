@@ -53,12 +53,12 @@ const fakeServer = async (url: RequestInfo | URL, init?: RequestInit): Promise<R
   return json([]);
 };
 
-type Props = { isLoading: boolean; supportsSteering: boolean };
+type Props = { isLoading: boolean; supportsSteering: boolean; steerByDefault?: boolean };
 
 const render = (initialProps: Partial<Props> = {}) => {
   const sent: Array<Record<string, unknown>> = [];
   const view = renderHook(
-    ({ isLoading, supportsSteering }: Props) => useChatComposerState({
+    ({ isLoading, supportsSteering, steerByDefault }: Props) => useChatComposerState({
       selectedProject: PROJECT,
       selectedSession: SESSION,
       currentSessionId: SESSION.id ?? null,
@@ -73,6 +73,7 @@ const render = (initialProps: Partial<Props> = {}) => {
       tokenBudget: null,
       sendMessage: (message) => { sent.push(message as Record<string, unknown>); },
       supportsSteering,
+      steerByDefault,
       scrollToBottom: () => undefined,
       addMessage: () => undefined,
       setIsUserScrolledUp: () => undefined,
@@ -216,6 +217,56 @@ test('Enter during a turn still queues, as before', async () => {
   assert.equal(steerFrames(sent).length, 0);
   assert.equal(queued.get('session-1')?.content, 'after this');
 });
+
+// ----------------- "Enter steers" preference ------------
+
+test('with "Enter steers" on, Enter during a turn steers the message into it', async () => {
+  const { view, sent } = render({ steerByDefault: true });
+  await submit(view, 'use the other file');
+
+  const frames = steerFrames(sent);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].content, 'use the other file');
+  assert.equal(queued.size, 0, 'nothing is queued');
+});
+
+test('with "Enter steers" on, Queue from the send menu still queues', async () => {
+  const { view, sent } = render({ steerByDefault: true });
+  await act(async () => {
+    view.result.current.setInput('after this');
+  });
+  await act(async () => {
+    await view.result.current.handleSendMenuChoice('queue');
+  });
+
+  assert.equal(steerFrames(sent).length, 0);
+  assert.equal(queued.get('session-1')?.content, 'after this');
+});
+
+test('with "Enter steers" on, a slash command or a provider that cannot steer still queues', async () => {
+  const command = render({ steerByDefault: true });
+  await submit(command.view, '/compact');
+  assert.equal(steerFrames(command.sent).length, 0);
+  assert.equal(queued.get('session-1')?.content, '/compact');
+  command.view.unmount();
+
+  queued.clear();
+  resetChatDrafts();
+  const noSteering = render({ steerByDefault: true, supportsSteering: false });
+  await submit(noSteering.view, 'after this');
+  assert.equal(steerFrames(noSteering.sent).length, 0);
+  assert.equal(queued.get('session-1')?.content, 'after this');
+});
+
+test('with "Enter steers" on, Enter with no turn running sends a normal turn', async () => {
+  const { view, sent } = render({ steerByDefault: true, isLoading: false });
+  await submit(view, 'hello');
+
+  assert.equal(steerFrames(sent).length, 0);
+  assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 1);
+});
+
+// ---------------------------
 
 test('a provider that cannot steer queues even when Steer is asked for', async () => {
   const { view, sent } = render({ supportsSteering: false });
