@@ -320,6 +320,11 @@ export const sessionsService = {
           canInterrupt: false,
           tasks,
         });
+        // The held CLI process still says `busy` in its own registry while the
+        // work runs, so the liveness pass below must see this session as
+        // covered. The client keeps the last entry per session id, and a
+        // second, task-less entry would hide the stop buttons and the composer.
+        runningById.set(sessionId, entries[entries.length - 1]);
       }
     }
 

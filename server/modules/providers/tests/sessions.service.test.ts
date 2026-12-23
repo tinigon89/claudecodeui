@@ -405,6 +405,37 @@ test('a CLI turn does not duplicate a session already running a chat run', { con
   });
 });
 
+test('a CLI process held open for background work keeps its stoppable background entry', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
+    // CloudCLI spawned this process; its turn ended, an agent is still going,
+    // and the CLI's own registry says busy for as long as the agent runs.
+    sessionsDb.createAppSession('held-cli-session', 'claude', '/tmp/running-project');
+    sessionsDb.assignProviderSessionId('held-cli-session', 'held-cli-session');
+
+    const tasks = [task('agent', 6_000)];
+    await withClaudeCliRegistry(
+      [{ pid: process.pid, sessionId: 'held-cli-session', status: 'busy', startedAt: 1_000 }],
+      async () => await withProviders(
+        { claude: { run: async () => undefined, abort: () => false, listBackgroundWork: () => [{ sessionId: 'held-cli-session', tasks }] } },
+        async () => {
+          // The client keys entries by session id with the last one winning, so
+          // a second "Running in the Claude CLI" entry would hide the tasks and
+          // their stop buttons and lock the composer.
+          assert.deepEqual(await sessionsService.listRunningSessions(), [{
+            sessionId: 'held-cli-session',
+            provider: 'claude',
+            startedAt: 6_000,
+            lastSeq: 0,
+            background: true,
+            canInterrupt: false,
+            tasks,
+          }]);
+        },
+      ),
+    );
+  });
+});
+
 test('an unreadable registry never fails the running-sessions poll', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('safe-session', 'claude', '/tmp/running-project');
