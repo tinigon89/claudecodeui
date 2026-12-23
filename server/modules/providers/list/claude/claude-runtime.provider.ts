@@ -467,7 +467,19 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
     }
   }
 
+  // Claude in Chrome loads only when the CLI starts with --chrome: its "enabled
+  // by default" setting covers interactive sessions, never SDK-driven ones.
+  // Opt-in, because it drives the user's own signed-in Chrome on this machine.
+  if (isClaudeInChromeEnabled(process.env.CLAUDE_IN_CHROME)) {
+    sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), chrome: null };
+  }
+
   return sdkOptions;
+}
+
+/** Reads the CLAUDE_IN_CHROME switch: 1, true, yes or on (any case) turn it on. */
+function isClaudeInChromeEnabled(value: string | undefined): boolean {
+  return ['1', 'true', 'yes', 'on'].includes((value ?? '').trim().toLowerCase());
 }
 
 /**
