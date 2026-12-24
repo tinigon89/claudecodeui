@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 
 import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
 
+import { projectAccess } from '@/modules/members/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { handlePluginWsProxy } from '@/modules/websocket/services/plugin-websocket-proxy.service.js';
@@ -17,6 +18,15 @@ type WebSocketServerDependencies = {
   /** Injected rather than imported: the assistant module builds on this one. */
   assistant: { handleConnection(ws: WebSocket): void };
 };
+
+/**
+ * Sockets that reach the whole machine or the admin's own tools rather than one
+ * project: the terminal, the assistant, and plugin backends. Members never get
+ * them.
+ */
+function isMemberForbiddenPath(pathname: string): boolean {
+  return pathname === '/shell' || pathname === '/assistant-ws' || pathname.startsWith('/plugin-ws/');
+}
 
 /**
  * Used by this module's websocket gateway to keep active transports alive and
@@ -99,6 +109,11 @@ export function createWebSocketServer(
     const incomingRequest = request as AuthenticatedWebSocketRequest;
     const url = incomingRequest.url ?? '/';
     const pathname = new URL(url, 'http://localhost').pathname;
+
+    if (projectAccess.isMember(incomingRequest.user) && isMemberForbiddenPath(pathname)) {
+      ws.close(4403, 'member-forbidden');
+      return;
+    }
 
     if (pathname === '/shell') {
       handleShellConnection(ws, dependencies.shell);

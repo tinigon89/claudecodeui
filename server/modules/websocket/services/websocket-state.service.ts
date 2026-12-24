@@ -1,4 +1,4 @@
-import type { RealtimeClientConnection } from '@/shared/types.js';
+import type { AuthenticatedWebSocketUser, RealtimeClientConnection } from '@/shared/types.js';
 
 /**
  * Numeric readyState for an open WebSocket connection.
@@ -16,6 +16,18 @@ export const WS_OPEN_STATE = 1;
 export const connectedClients = new Set<RealtimeClientConnection>();
 
 /**
+ * Who each chat connection belongs to, recorded by `handleChatConnection`.
+ *
+ * Read by `session-upsert-broadcast.service.ts` to keep member sockets to the
+ * events of their shared projects. A weak map so a closed socket's entry goes
+ * with it; a connection with no entry is treated like an admin's.
+ */
+export const connectedClientUsers = new WeakMap<
+  RealtimeClientConnection,
+  Pick<AuthenticatedWebSocketUser, 'userId' | 'role'>
+>();
+
+/**
  * Sends one or more already-serialized payloads to every connected chat
  * client, walking `connectedClients` exactly once regardless of how many
  * payloads are given (a batch of session-upsert deltas sends all of them to
@@ -28,15 +40,21 @@ export const connectedClients = new Set<RealtimeClientConnection>();
  * loop. Consumed through `@/modules/websocket/index.js` by
  * `session-upsert-broadcast.service.ts` and by the providers module's
  * `side-questions.service.ts` (as the default `notify` for `ask`/`dismiss`).
+ *
+ * `canReceive` narrows the audience per client; without it every open client
+ * gets the payloads, as before.
  */
-export function broadcastToConnectedClients(payload: string | string[]): void {
+export function broadcastToConnectedClients(
+  payload: string | string[],
+  canReceive?: (client: RealtimeClientConnection) => boolean,
+): void {
   const payloads = Array.isArray(payload) ? payload : [payload];
   if (payloads.length === 0) {
     return;
   }
 
   connectedClients.forEach((client) => {
-    if (client.readyState === WS_OPEN_STATE) {
+    if (client.readyState === WS_OPEN_STATE && (!canReceive || canReceive(client))) {
       for (const item of payloads) {
         client.send(item);
       }

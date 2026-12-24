@@ -4,7 +4,8 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionsDb, userDb } from '@/modules/database/index.js';
+import { projectAccess } from '@/modules/members/index.js';
 import { notifyRunFailed } from '@/modules/notifications/index.js';
 import {
   MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION,
@@ -14,7 +15,11 @@ import {
   sideQuestionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import {
+  connectedClients,
+  connectedClientUsers,
+  WS_OPEN_STATE,
+} from '@/modules/websocket/services/websocket-state.service.js';
 import {
   getGlobalImageAssetsDir,
   isImageAttachmentDescriptor,
@@ -24,6 +29,7 @@ import {
 import type {
   AnyRecord,
   AuthenticatedWebSocketRequest,
+  AuthenticatedWebSocketUser,
   LLMProvider,
   ProviderPermissionDecision,
   ProviderRuntimeWriter,
@@ -99,6 +105,60 @@ type ChatWebSocketDependencies = {
   runtime: ProviderRuntimeGateway;
 };
 
+/** Who a turn runs for: the id it is recorded under, and whether member limits apply. */
+type RunActor = {
+  userId: string | number | null;
+  isMember: boolean;
+};
+
+/** The only provider a member may run; its runtime is the one that enforces the member limits. */
+const MEMBER_PROVIDER: LLMProvider = 'claude';
+
+/**
+ * Forces the limits of a member's turn over whatever the client sent: the turn
+ * runs in the session's own project folder, edits are accepted without
+ * bypassing approvals, and the client's tool settings are dropped.
+ * `memberRestricted` tells the Claude runtime to lock the session to that
+ * folder. Applied after the client options are spread, so it always wins.
+ */
+function applyMemberRunOptions(runtimeOptions: AnyRecord, session: { project_path: string | null }): AnyRecord {
+  const restricted: AnyRecord = {
+    ...runtimeOptions,
+    cwd: session.project_path,
+    projectPath: session.project_path,
+    permissionMode: 'acceptEdits',
+    memberRestricted: true,
+  };
+  delete restricted.toolsSettings;
+  delete restricted.skipPermissions;
+  return restricted;
+}
+
+/**
+ * Whether a member account still exists and is unlocked. A chat socket outlives
+ * the token check made when it opened, so every frame of a member asks again.
+ */
+function isActiveMember(userId: string | number | null): boolean {
+  return userId !== null && Boolean(userDb.getMemberById(Number(userId))?.is_active);
+}
+
+/**
+ * Refuses a frame that names a session outside a member's shared projects,
+ * before any handler reads the session. Admins always pass. Returns true when
+ * the frame was refused.
+ */
+function refuseForeignSession(
+  ws: WebSocket,
+  user: AuthenticatedWebSocketUser | undefined,
+  sessionId: string,
+): boolean {
+  if (projectAccess.canAccessSession(user, sessionId)) {
+    return false;
+  }
+  sendProtocolError(ws, 'MEMBER_FORBIDDEN', 'This session is not shared with your account.', sessionId);
+  return true;
+}
+
 /**
  * Extracts the authenticated request user id in the formats currently produced
  * by platform and OSS auth code paths.
@@ -164,16 +224,16 @@ function readRequiredSessionId(data: AnyRecord): string | null {
  */
 async function handleChatSend(
   ws: WebSocket,
-  userId: string | number | null,
+  actor: RunActor,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.send');
+  const resolved = resolveSendTarget(ws, actor, data, dependencies, 'chat.send');
   if (!resolved) {
     return;
   }
 
-  await dispatchRun(ws, userId, resolved.sessionId, resolved.session, data, dependencies);
+  await dispatchRun(ws, actor, resolved.sessionId, resolved.session, data, dependencies);
 }
 
 type ResolvedSendTarget = {
@@ -184,10 +244,12 @@ type ResolvedSendTarget = {
 
 /**
  * Shared front half of `chat.send` and `chat.edit-send`: the session row and
- * provider come from the database, never from the client.
+ * provider come from the database, never from the client. A member is refused
+ * any provider but Claude.
  */
 function resolveSendTarget(
   ws: WebSocket,
+  actor: RunActor,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
   frameName: string,
@@ -210,6 +272,11 @@ function resolveSendTarget(
   }
 
   const provider = session.provider as LLMProvider;
+  if (actor.isMember && provider !== MEMBER_PROVIDER) {
+    sendProtocolError(ws, 'MEMBER_FORBIDDEN', `Provider "${provider}" is not available to your account.`, sessionId);
+    return null;
+  }
+
   if (!dependencies.runtime.hasRuntime(provider)) {
     sendProtocolError(ws, 'UNSUPPORTED_PROVIDER', `Provider "${provider}" is not available.`, sessionId);
     return null;
@@ -285,7 +352,7 @@ function describeMissingWorkingDirectory(workingDirectory: unknown): string | nu
  */
 async function dispatchRun(
   ws: WebSocket | null,
-  userId: string | number | null,
+  actor: RunActor,
   sessionId: string,
   session: NonNullable<ReturnType<typeof sessionsDb.getSessionById>>,
   data: AnyRecord,
@@ -294,6 +361,7 @@ async function dispatchRun(
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
 ): Promise<{ started: boolean; error: string | null }> {
   const provider = session.provider as LLMProvider;
+  const { userId } = actor;
 
   const run = chatRunRegistry.startRun({
     appSessionId: sessionId,
@@ -326,7 +394,7 @@ async function dispatchRun(
   // Brand-new sessions have no provider id yet, so the runtime starts fresh
   // and announces one, which the gateway writer captures and maps back to the
   // app session id.
-  const runtimeOptions: AnyRecord = {
+  const clientRuntimeOptions: AnyRecord = {
     ...clientOptions,
     ...extraRuntimeOptions,
     // Attachments are re-validated server-side: only direct children of the
@@ -338,6 +406,9 @@ async function dispatchRun(
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
     projectPath: session.project_path ?? clientOptions.projectPath,
   };
+  const runtimeOptions = actor.isMember
+    ? applyMemberRunOptions(clientRuntimeOptions, session)
+    : clientRuntimeOptions;
 
   let failure: string | null = null;
   try {
@@ -366,7 +437,8 @@ async function dispatchRun(
     // has a session-scoped model answer to use. A failed write only costs that
     // restore, so it never fails the turn.
     try {
-      providerModelsService.recordSessionSelection(provider, sessionId, clientOptions);
+      // A member's turn records the mode it really runs with, not the one asked for.
+      providerModelsService.recordSessionSelection(provider, sessionId, actor.isMember ? runtimeOptions : clientOptions);
     } catch (error) {
       console.error('Failed to record the session selection:', error);
     }
@@ -438,6 +510,7 @@ const MAX_SIDE_QUESTION_LENGTH = 100_000;
  */
 function handleChatSideQuestion(
   ws: WebSocket,
+  actor: RunActor,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
 ): void {
@@ -445,7 +518,7 @@ function handleChatSideQuestion(
   const idLooksValid = SIDE_QUESTION_ID_PATTERN.test(sideQuestionId);
   const rawSessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
 
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.side_question');
+  const resolved = resolveSendTarget(ws, actor, data, dependencies, 'chat.side_question');
   if (!resolved) {
     // resolveSendTarget already sent its own protocol_error; a valid-looking
     // id additionally gets the side-question-shaped refusal the client reads
@@ -556,11 +629,11 @@ function handleChatSideQuestion(
  */
 async function handleChatEditSend(
   ws: WebSocket,
-  userId: string | number | null,
+  actor: RunActor,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.edit-send');
+  const resolved = resolveSendTarget(ws, actor, data, dependencies, 'chat.edit-send');
   if (!resolved) {
     return;
   }
@@ -605,7 +678,7 @@ async function handleChatEditSend(
 
   await dispatchRun(
     ws,
-    userId,
+    actor,
     sessionId,
     session,
     data,
@@ -672,10 +745,11 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  */
 async function handleChatSteer(
   ws: WebSocket,
+  actor: RunActor,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): Promise<void> {
-  const resolved = resolveSendTarget(ws, data, dependencies, 'chat.steer');
+  const resolved = resolveSendTarget(ws, actor, data, dependencies, 'chat.steer');
   if (!resolved) {
     return;
   }
@@ -820,6 +894,7 @@ async function handleChatStopTask(
  */
 function handleChatSubscribe(
   ws: WebSocket,
+  user: AuthenticatedWebSocketUser | undefined,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies
 ): void {
@@ -833,7 +908,7 @@ function handleChatSubscribe(
     const sessionId = typeof (target as AnyRecord).sessionId === 'string'
       ? ((target as AnyRecord).sessionId as string).trim()
       : '';
-    if (!sessionId) {
+    if (!sessionId || refuseForeignSession(ws, user, sessionId)) {
       continue;
     }
 
@@ -926,7 +1001,9 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  *
  * Resolves when the provider run settles. Returns false when the session has
  * gone away or is busy without `interruptActiveRun`, which the caller reports
- * on the schedule.
+ * on the schedule. A member's turn (queued drafts and scheduled messages carry
+ * the sender's id) runs with the member limits, and is refused when the member
+ * is locked, the session is not shared with them, or it is not a Claude one.
  */
 export async function runDetachedChatTurn(
   input: {
@@ -949,6 +1026,25 @@ export async function runDetachedChatTurn(
   }
 
   const provider = session.provider as LLMProvider;
+
+  // Checked before an active run is interrupted: a member's turn must not stop
+  // a run in a session it may not use. Read per turn, so a member locked or
+  // unshared after queueing a message no longer runs it. Locked members are
+  // still members here, which `getUserById` (active users only) would miss.
+  const member = input.userId === null ? undefined : userDb.getMemberById(Number(input.userId));
+  if (member) {
+    const memberUser = { id: member.id, role: 'member' as const };
+    if (!member.is_active) {
+      return { started: false, error: 'The account that sent this message is locked.' };
+    }
+    if (!projectAccess.canAccessSession(memberUser, input.sessionId)) {
+      return { started: false, error: 'This session is not shared with the account that sent this message.' };
+    }
+    if (provider !== MEMBER_PROVIDER) {
+      return { started: false, error: `Provider "${provider}" is not available to the account that sent this message.` };
+    }
+  }
+
   if (!dependencies.runtime.hasRuntime(provider)) {
     return { started: false, error: `Provider "${provider}" is not available.` };
   }
@@ -972,7 +1068,7 @@ export async function runDetachedChatTurn(
 
   return dispatchRun(
     null,
-    input.userId,
+    { userId: input.userId, isMember: Boolean(member) },
     input.sessionId,
     session,
     { sessionId: input.sessionId, content: input.content, options: input.options ?? {} },
@@ -986,9 +1082,12 @@ export function handleChatConnection(
   dependencies: ChatWebSocketDependencies
 ): void {
   console.log('[INFO] Chat WebSocket connected');
-  connectedClients.add(ws);
-
+  const user = request?.user;
   const userId = readRequestUserId(request);
+  const actor: RunActor = { userId, isMember: projectAccess.isMember(user) };
+
+  connectedClientUsers.set(ws, { userId: userId ?? undefined, role: user?.role });
+  connectedClients.add(ws);
 
   ws.on('message', async (rawMessage) => {
     try {
@@ -1000,18 +1099,30 @@ export function handleChatConnection(
       const data = parsed as AnyRecord;
       const messageType = typeof data.type === 'string' ? data.type : '';
 
+      if (actor.isMember && !isActiveMember(userId)) {
+        sendProtocolError(ws, 'MEMBER_FORBIDDEN', 'This account is locked or was removed.');
+        return;
+      }
+
+      // Every frame that names a session is checked once here, so no handler
+      // (present or future) acts on a session outside a member's projects.
+      const frameSessionId = readRequiredSessionId(data);
+      if (frameSessionId && refuseForeignSession(ws, user, frameSessionId)) {
+        return;
+      }
+
       switch (messageType) {
         case 'chat.edit-send':
-          await handleChatEditSend(ws, userId, data, dependencies);
+          await handleChatEditSend(ws, actor, data, dependencies);
           return;
         case 'chat.send':
-          await handleChatSend(ws, userId, data, dependencies);
+          await handleChatSend(ws, actor, data, dependencies);
           return;
         case 'chat.side_question':
-          handleChatSideQuestion(ws, data, dependencies);
+          handleChatSideQuestion(ws, actor, data, dependencies);
           return;
         case 'chat.steer':
-          await handleChatSteer(ws, data, dependencies);
+          await handleChatSteer(ws, actor, data, dependencies);
           return;
         case 'chat.abort':
           await handleChatAbort(ws, data, dependencies);
@@ -1020,7 +1131,7 @@ export function handleChatConnection(
           await handleChatStopTask(ws, data, dependencies);
           return;
         case 'chat.subscribe':
-          handleChatSubscribe(ws, data, dependencies);
+          handleChatSubscribe(ws, user, data, dependencies);
           return;
         case 'chat.permission-response':
           handlePermissionResponse(data, dependencies);
