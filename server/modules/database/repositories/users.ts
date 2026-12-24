@@ -2,11 +2,12 @@
  * User repository.
  *
  * Provides typed CRUD operations for the `users` table.
- * This is a single-user system, but the schema supports multiple
- * users for forward compatibility.
+ * The installation has one owner (`admin`) plus any number of `member`
+ * accounts the owner created to share projects with.
  */
 
 import { getConnection } from '@/modules/database/connection.js';
+import type { UserRole } from '@/shared/types.js';
 
 type UserRow = {
   id: number;
@@ -18,9 +19,14 @@ type UserRow = {
   git_name: string | null;
   git_email: string | null;
   has_completed_onboarding: number;
+  role: UserRole;
 };
 
-type UserPublicRow = Pick<UserRow, 'id' | 'username' | 'created_at' | 'last_login'>;
+type UserPublicRow = Pick<UserRow, 'id' | 'username' | 'created_at' | 'last_login' | 'role'>;
+
+type MemberRow = Pick<UserRow, 'id' | 'username' | 'created_at' | 'last_login' | 'is_active'>;
+
+type Member = Omit<MemberRow, 'is_active'> & { is_active: boolean };
 
 type UserGitConfig = {
   git_name: string | null;
@@ -31,6 +37,14 @@ type CreateUserResult = {
   id: number | bigint;
   username: string;
 };
+
+const MEMBER_SELECT_SQL = `
+  SELECT id, username, created_at, last_login, is_active FROM users WHERE role = 'member'
+`;
+
+function toMember(row: MemberRow): Member {
+  return { ...row, is_active: row.is_active === 1 };
+}
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -47,11 +61,11 @@ export const userDb = {
   },
 
   /** Inserts a new user and returns the created ID + username. */
-  createUser(username: string, passwordHash: string): CreateUserResult {
+  createUser(username: string, passwordHash: string, role: UserRole = 'admin'): CreateUserResult {
     const db = getConnection();
     const result = db
-      .prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)')
-      .run(username, passwordHash);
+      .prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
+      .run(username, passwordHash, role);
     return { id: result.lastInsertRowid, username };
   },
 
@@ -84,7 +98,7 @@ export const userDb = {
     const db = getConnection();
     return db
       .prepare(
-        'SELECT id, username, created_at, last_login FROM users WHERE id = ? AND is_active = 1'
+        'SELECT id, username, created_at, last_login, role FROM users WHERE id = ? AND is_active = 1'
       )
       .get(userId) as UserPublicRow | undefined;
   },
@@ -94,9 +108,54 @@ export const userDb = {
     const db = getConnection();
     return db
       .prepare(
-        'SELECT id, username, created_at, last_login FROM users WHERE is_active = 1 LIMIT 1'
+        'SELECT id, username, created_at, last_login, role FROM users WHERE is_active = 1 LIMIT 1'
       )
       .get() as UserPublicRow | undefined;
+  },
+
+  /** Returns every member account, locked ones included. Admins are never listed. */
+  listMembers(): Member[] {
+    const db = getConnection();
+    const rows = db.prepare(`${MEMBER_SELECT_SQL} ORDER BY id`).all() as MemberRow[];
+    return rows.map(toMember);
+  },
+
+  /** Returns one member account, active or locked; undefined for admins and unknown ids. */
+  getMemberById(userId: number): Member | undefined {
+    const db = getConnection();
+    const row = db.prepare(`${MEMBER_SELECT_SQL} AND id = ?`).get(userId) as MemberRow | undefined;
+    return row ? toMember(row) : undefined;
+  },
+
+  /** Locks or unlocks a member. Returns false (and changes nothing) for non-members. */
+  setMemberActive(userId: number, active: boolean): boolean {
+    const db = getConnection();
+    const result = db
+      .prepare("UPDATE users SET is_active = ? WHERE id = ? AND role = 'member'")
+      .run(active ? 1 : 0, userId);
+    return result.changes > 0;
+  },
+
+  /** Replaces a member's password hash. Returns false for non-members. */
+  setMemberPassword(userId: number, passwordHash: string): boolean {
+    const db = getConnection();
+    const result = db
+      .prepare("UPDATE users SET password_hash = ? WHERE id = ? AND role = 'member'")
+      .run(passwordHash, userId);
+    return result.changes > 0;
+  },
+
+  /** Deletes a member; their memberships and other rows cascade. Returns false for non-members. */
+  deleteMember(userId: number): boolean {
+    const db = getConnection();
+    const result = db.prepare("DELETE FROM users WHERE id = ? AND role = 'member'").run(userId);
+    return result.changes > 0;
+  },
+
+  /** Replaces the password hash of any account, whatever its role. */
+  setPasswordHash(userId: number, passwordHash: string): void {
+    const db = getConnection();
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId);
   },
 
   /** Stores the user's preferred git name and email. */

@@ -22,6 +22,18 @@ export type ApiSuccessShape<TData = unknown> = {
 export type AnyRecord = Record<string, any>;
 
 // ---------------------------
+//----------------- USER ACCOUNT TYPES ------------
+/**
+ * Access level of a row in the `users` table.
+ *
+ * `admin` is the owner of the installation and is unrestricted. `member` is an
+ * account the owner created to share selected projects (see `project_members`);
+ * anything that authorizes a request must treat it as limited to those
+ * projects. Rows that predate member accounts are `admin`.
+ */
+export type UserRole = 'admin' | 'member';
+
+// ---------------------------
 //----------------- WEBSOCKET TRANSPORT TYPES ------------
 /**
  * Minimal websocket client contract used by backend broadcaster services.

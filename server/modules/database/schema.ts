@@ -8,7 +8,9 @@ CREATE TABLE IF NOT EXISTS users (
     is_active BOOLEAN DEFAULT 1,
     git_name TEXT,
     git_email TEXT,
-    has_completed_onboarding BOOLEAN DEFAULT 0
+    has_completed_onboarding BOOLEAN DEFAULT 0,
+    -- admin | member. Rows that predate member accounts are the owner, hence admin.
+    role TEXT NOT NULL DEFAULT 'admin'
 );
 `;
 
@@ -301,6 +303,17 @@ CREATE TABLE IF NOT EXISTS session_pins (
     UNIQUE(user_id, session_id)
 );
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
+`;
+
+/** Migrations create the table of which projects each member account may open. */
+export const PROJECT_MEMBERS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS project_members (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, project_id)
+);
+CREATE INDEX IF NOT EXISTS idx_project_members_project_id ON project_members(project_id);
 `;
 
 export const INIT_SCHEMA_SQL = `
