@@ -6,6 +6,7 @@ import type { WebSocket } from 'ws';
 
 import { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
 import { createAssistantMonitor, type MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
+import { createLastReplyReader } from '@/modules/assistant/services/assistant-last-reply.service.js';
 import { askHaiku, createAssistantSummaryService } from '@/modules/assistant/services/assistant-summary.service.js';
 import { createAssistantVoice } from '@/modules/assistant/services/assistant-voice.service.js';
 import { createAssistantService } from '@/modules/assistant/services/assistant.service.js';
@@ -22,6 +23,7 @@ const ANNOUNCE_WINDOW_MS = 10_000;
 const SUMMARY_TIMEOUT_MS = 15_000;
 /** Enough to reach past the tool calls that can follow the last text. */
 const LAST_REPLY_PAGE_SIZE = 50;
+const LAST_REPLY_RETRY_MS = 500;
 
 /** Throwaway work, such as this app's own helper runs, lives in the temp folder. */
 function isInTempFolder(directory: string): boolean {
@@ -58,12 +60,6 @@ function readRunResult(sessionId: string) {
     aborted: complete?.aborted === true,
     completedAt: run.completedAt,
   };
-}
-
-async function readLastReply(sessionId: string): Promise<string | null> {
-  const { messages } = await sessionsService.fetchHistory(sessionId, { limit: LAST_REPLY_PAGE_SIZE });
-  const reply = messages.filter((message) => message.kind === 'text' && message.role === 'assistant' && message.content).at(-1);
-  return reply?.content ?? null;
 }
 
 /** Whether a terminal session that left the busy list is still in the middle of something. */
@@ -121,6 +117,13 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     onChange: () => service.handleMonitorChange(),
   });
 
+  const readLastReply = createLastReplyReader({
+    getRun: (sessionId) => chatRunRegistry.getRun(sessionId),
+    readTranscript: async (sessionId) =>
+      (await sessionsService.fetchHistory(sessionId, { limit: LAST_REPLY_PAGE_SIZE })).messages,
+    now: Date.now,
+    retryDelayMs: LAST_REPLY_RETRY_MS,
+  });
   const { summarize } = createAssistantSummaryService({ readLastReply, askModel: askHaiku, timeoutMs: SUMMARY_TIMEOUT_MS });
 
   const voice = createAssistantVoice({

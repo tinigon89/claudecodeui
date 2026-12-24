@@ -13,6 +13,18 @@ test('returns the sentence and the attention flag', async () => {
   assert.deepEqual(result, { summary: 'Đã sửa lỗi gửi mail, test qua.', needsAttention: false });
 });
 
+test('drops a leading "Xong.", which the announcement already says', async () => {
+  for (const [answer, summary] of [
+    ['Xong. Đã ghi số vào tệp.', 'Đã ghi số vào tệp.'],
+    ['Đã xong, test qua hết.', 'Test qua hết.'],
+    ['Xong.', 'Xong.'],
+    ['Xong phần đăng nhập.', 'Xong phần đăng nhập.'],
+  ]) {
+    const result = await service(async () => JSON.stringify({ summary: answer, needsAttention: false })).summarize('s1');
+    assert.equal(result?.summary, summary);
+  }
+});
+
 test('reads JSON inside a code fence', async () => {
   const result = await service(async () => '```json\n{"summary":"Build lỗi.","needsAttention":true}\n```').summarize('s1');
   assert.deepEqual(result, { summary: 'Build lỗi.', needsAttention: true });

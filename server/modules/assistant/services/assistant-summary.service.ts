@@ -27,6 +27,12 @@ function shorten(text: string): string {
   return `${lastSpace > 0 ? head.slice(0, lastSpace) : head}…`;
 }
 
+/** The announcement says "xong" itself, so a sentence that opens with it would say it twice. */
+function dropLeadingDone(text: string): string {
+  const rest = text.replace(/^(đã )?xong[.!,:]\s+/iu, '');
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
 /** Null for anything but the agreed JSON: a wrong shape must not be read out. */
 function parseSummary(answer: string): { summary: string; needsAttention: boolean } | null {
   // Models sometimes wrap the object in a code fence, so take its outer braces.
@@ -41,7 +47,7 @@ function parseSummary(answer: string): { summary: string; needsAttention: boolea
   if (typeof summary !== 'string' || !summary.trim()) {
     return null;
   }
-  return { summary: shorten(summary.trim().replace(/\s+/g, ' ')), needsAttention: needsAttention === true };
+  return { summary: shorten(dropLeadingDone(summary.trim().replace(/\s+/g, ' '))), needsAttention: needsAttention === true };
 }
 
 /**
