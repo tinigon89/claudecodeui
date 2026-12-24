@@ -63,13 +63,14 @@ function readRunResult(sessionId: string) {
   };
 }
 
+async function readTerminalStatus(sessionId: string) {
+  const providerSessionId = sessionsDb.getSessionById(sessionId)?.provider_session_id;
+  return providerSessionId ? readClaudeCliSessionStatus(providerSessionId) : 'gone';
+}
+
 /** Whether a terminal session that left the busy list is still in the middle of something. */
 async function isStillOpenElsewhere(sessionId: string): Promise<boolean> {
-  const providerSessionId = sessionsDb.getSessionById(sessionId)?.provider_session_id;
-  if (!providerSessionId) {
-    return false;
-  }
-  const status = await readClaudeCliSessionStatus(providerSessionId);
+  const status = await readTerminalStatus(sessionId);
   return status === 'busy' || status === 'other';
 }
 
@@ -128,7 +129,11 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     listPendingApprovals,
     readRunResult,
     isStillOpenElsewhere,
-    readOutsideEnding: createOutsideEndingReader({ readTurnEnding, retryDelayMs: TRANSCRIPT_RETRY_MS }),
+    readOutsideEnding: createOutsideEndingReader({
+      readTurnEnding,
+      isStillOpen: async (sessionId) => await readTerminalStatus(sessionId) !== 'gone',
+      retryDelayMs: TRANSCRIPT_RETRY_MS,
+    }),
     isIgnored,
     onFinished: (event) => service.handleFinished(event),
     onApprovalRequested: (event) => service.handleApprovalRequested(event),
