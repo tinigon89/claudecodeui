@@ -6,7 +6,8 @@ import path from 'node:path';
  * One Claude CLI process that is currently producing a response.
  *
  * `providerSessionId` is Claude's own session id, which is what the registry
- * records; callers map it onto an app session themselves.
+ * records; callers map it onto an app session themselves. `startedAt` is when
+ * the session last changed what it does: its terminal may be open for days.
  */
 type LiveClaudeCliSession = {
   providerSessionId: string;
@@ -92,19 +93,23 @@ async function readLiveRecord(filePath: string): Promise<ClaudeCliRecord | null>
     return null;
   }
 
-  const startedAt = typeof record.startedAt === 'number' ? record.startedAt : Date.now();
+  // Older CLIs do not record the change, only when the process started.
+  const startedAt = [record.statusUpdatedAt, record.startedAt].find((time) => typeof time === 'number') ?? Date.now();
   return { providerSessionId, startedAt, status: record.status };
 }
 
-/** Every live CLI session in the registry, whatever it is doing. */
+/** Every live CLI session in the registry, whatever it is doing. Throws when the registry cannot be read. */
 async function listLiveRecords(): Promise<ClaudeCliRecord[]> {
   let entries: string[];
   try {
     entries = await fsp.readdir(registryDirectory());
-  } catch {
+  } catch (error) {
     // No registry directory at all is the normal case for an install that has
-    // never run the CLI, and an unreadable one is not worth failing a poll for.
-    return [];
+    // never run the CLI.
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return [];
+    }
+    throw error;
   }
 
   const registryFiles = entries.filter((entry) => entry.endsWith('.json')).slice(0, MAX_REGISTRY_FILES);
@@ -124,7 +129,9 @@ async function listLiveRecords(): Promise<ClaudeCliRecord[]> {
  * is recomputed on every read instead of being cached or persisted.
  */
 export async function listBusyClaudeCliSessions(): Promise<LiveClaudeCliSession[]> {
-  return (await listLiveRecords())
+  // An unreadable registry is not worth failing the poll for.
+  const records = await listLiveRecords().catch((): ClaudeCliRecord[] => []);
+  return records
     .filter((record) => record.status === 'busy')
     .map(({ providerSessionId, startedAt }) => ({ providerSessionId, startedAt }));
 }
@@ -133,7 +140,8 @@ export async function listBusyClaudeCliSessions(): Promise<LiveClaudeCliSession[
  * What one Claude CLI session is doing, by Claude's own session id. Used by the
  * Assistant module to tell a session that finished from one that only left the
  * `busy` list, for example to ask for approval: that is `other`. `gone` means
- * no live process holds the session.
+ * no live process holds the session; an unreadable registry is an error, because
+ * it says nothing about the session.
  */
 export async function readClaudeCliSessionStatus(
   providerSessionId: string,

@@ -305,6 +305,9 @@ export function createAssistantService(deps: {
         case 'rename-device':
           deps.devices.rename(command.deviceId, command.name);
           break;
+        case 'forget-device':
+          deps.devices.forget(command.deviceId);
+          break;
         case 'read-summary':
           client.send({ type: 'speak', text: readSummaryText(), voice: deps.voice.current() });
           return;

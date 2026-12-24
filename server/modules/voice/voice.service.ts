@@ -78,6 +78,17 @@ function authorizationHeader(apiKey: string): Record<string, string> {
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }
 
+/** Backends answer with `{"error": "…"}` or `{"error": {"message": "…"}}`; anything else is shown as it is. */
+function readBackendError(responseText: string): string {
+  try {
+    const { error } = JSON.parse(responseText);
+    const message = typeof error === 'string' ? error : error?.message;
+    return typeof message === 'string' && message ? message : responseText;
+  } catch {
+    return responseText;
+  }
+}
+
 function backendFailure(status: number, responseText?: string): VoiceServiceResult<never> {
   if (status === 401 || status === 403) {
     return {
@@ -90,7 +101,7 @@ function backendFailure(status: number, responseText?: string): VoiceServiceResu
   return {
     ok: false,
     status,
-    error: responseText || 'voice backend error',
+    error: (responseText && readBackendError(responseText)) || 'voice backend error',
   };
 }
 
@@ -137,7 +148,10 @@ function createTranscriptionFormData(audio: VoiceAudioUpload, sttModel: string):
  */
 export function createVoiceService(dependencies: VoiceServiceDependencies): VoiceService {
   return {
-    getHealth: () => ({ configured: Boolean(dependencies.defaults.baseUrl) }),
+    getHealth: () => {
+      const configured = Boolean(dependencies.defaults.baseUrl);
+      return { configured, transcription: configured, speech: configured || Boolean(dependencies.defaults.ttsBaseUrl) };
+    },
 
     async transcribe(input) {
       const config = resolveVoiceConfig(dependencies.defaults, input.overrides);

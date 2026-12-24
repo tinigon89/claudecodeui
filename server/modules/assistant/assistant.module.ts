@@ -7,12 +7,13 @@ import type { WebSocket } from 'ws';
 import { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
 import { createAssistantMonitor, type MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
 import { createLastReplyReader } from '@/modules/assistant/services/assistant-last-reply.service.js';
+import { createOutsideEndingReader } from '@/modules/assistant/services/assistant-outside-ending.service.js';
 import { askHaiku, createAssistantSummaryService } from '@/modules/assistant/services/assistant-summary.service.js';
 import { createAssistantVoice } from '@/modules/assistant/services/assistant-voice.service.js';
 import { createAssistantService } from '@/modules/assistant/services/assistant.service.js';
 import { handleAssistantConnection } from '@/modules/assistant/websocket/assistant-websocket.service.js';
 import { appConfigDb, assistantDb, sessionsDb } from '@/modules/database/index.js';
-import { readClaudeCliSessionStatus, sessionsService } from '@/modules/providers/index.js';
+import { readClaudeCliSessionStatus, readClaudeTurnEnding, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry, onRunSettled, type ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { AnyRecord, AssistantSessionRef } from '@/shared/types.js';
 
@@ -23,7 +24,7 @@ const ANNOUNCE_WINDOW_MS = 10_000;
 const SUMMARY_TIMEOUT_MS = 15_000;
 /** Enough to reach past the tool calls that can follow the last text. */
 const LAST_REPLY_PAGE_SIZE = 50;
-const LAST_REPLY_RETRY_MS = 500;
+const TRANSCRIPT_RETRY_MS = 500;
 
 /** Throwaway work, such as this app's own helper runs, lives in the temp folder. */
 function isInTempFolder(directory: string): boolean {
@@ -72,6 +73,22 @@ async function isStillOpenElsewhere(sessionId: string): Promise<boolean> {
   return status === 'busy' || status === 'other';
 }
 
+/** Only Claude sessions are seen working outside the app, so the transcript is Claude's. */
+async function readTurnEnding(sessionId: string) {
+  const transcriptPath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+  if (!transcriptPath) {
+    return null;
+  }
+  try {
+    return await readClaudeTurnEnding(transcriptPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+}
+
 /** Runs without a window. On Windows it ends with CloudCLI even when that is killed; elsewhere it lives on, and the next start uses it. */
 function spawnVoiceServer(executable: string) {
   const child = spawn(executable, [], { stdio: 'ignore', windowsHide: true });
@@ -111,6 +128,7 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     listPendingApprovals,
     readRunResult,
     isStillOpenElsewhere,
+    readOutsideEnding: createOutsideEndingReader({ readTurnEnding, retryDelayMs: TRANSCRIPT_RETRY_MS }),
     isIgnored,
     onFinished: (event) => service.handleFinished(event),
     onApprovalRequested: (event) => service.handleApprovalRequested(event),
@@ -122,7 +140,7 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     readTranscript: async (sessionId) =>
       (await sessionsService.fetchHistory(sessionId, { limit: LAST_REPLY_PAGE_SIZE })).messages,
     now: Date.now,
-    retryDelayMs: LAST_REPLY_RETRY_MS,
+    retryDelayMs: TRANSCRIPT_RETRY_MS,
   });
   const { summarize } = createAssistantSummaryService({ readLastReply, askModel: askHaiku, timeoutMs: SUMMARY_TIMEOUT_MS });
 

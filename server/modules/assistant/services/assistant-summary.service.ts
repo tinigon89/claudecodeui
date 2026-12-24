@@ -65,8 +65,9 @@ export function createAssistantSummaryService(deps: {
     if (!reply || signal.aborted) {
       return null;
     }
-    // The reply is data: it must not be able to end its own marker.
-    const data = reply.slice(-MAX_REPLY_CHARS).replaceAll('</reply>', '');
+    // The reply is data: it must not be able to end its own marker. The space
+    // breaks up every closing tag, and unlike a removal cannot put one together.
+    const data = reply.slice(-MAX_REPLY_CHARS).replaceAll('</', '< /');
     return parseSummary(await deps.askModel({
       system: SUMMARY_SYSTEM_PROMPT,
       prompt: `<reply>\n${data}\n</reply>`,

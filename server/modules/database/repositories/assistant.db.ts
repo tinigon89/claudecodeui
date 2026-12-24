@@ -72,4 +72,8 @@ export const assistantDb = {
       .prepare('UPDATE assistant_devices SET selected = ? WHERE device_id = ?')
       .run(selected ? 1 : 0, deviceId);
   },
+
+  deleteDevice(deviceId: string): void {
+    getConnection().prepare('DELETE FROM assistant_devices WHERE device_id = ?').run(deviceId);
+  },
 };

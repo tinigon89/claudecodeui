@@ -98,3 +98,15 @@ test('reconnecting a device keeps its name and selection', { concurrency: false 
     assert.deepEqual(assistantDb.listDevices(), [{ deviceId: 'd1', name: 'PC', selected: true }]);
   });
 });
+
+test('a deleted device leaves the list, and comes back as a new one', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    assistantDb.upsertDevice('d1', 'Máy tính');
+    assistantDb.setDeviceSelected('d1', true);
+    assistantDb.upsertDevice('d2', 'Điện thoại');
+    assistantDb.deleteDevice('d1');
+    assert.deepEqual(assistantDb.listDevices().map((device) => device.deviceId), ['d2']);
+    assistantDb.upsertDevice('d1', 'Máy tính');
+    assert.deepEqual(assistantDb.listDevices().at(-1), { deviceId: 'd1', name: 'Máy tính', selected: false });
+  });
+});

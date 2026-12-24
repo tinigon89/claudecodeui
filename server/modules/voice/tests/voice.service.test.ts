@@ -20,7 +20,35 @@ test('reports whether the server-controlled backend is configured', () => {
     },
   });
 
-  assert.deepEqual(service.getHealth(), { configured: false });
+  assert.deepEqual(service.getHealth(), { configured: false, transcription: false, speech: false });
+});
+
+test('a speech backend alone makes speech available, and not transcription', () => {
+  const health = (baseUrl: string, ttsBaseUrl?: string) => createVoiceService({
+    defaults: { ...defaults, baseUrl, ttsBaseUrl },
+    timeoutMs: 1_000,
+    fetchBackend: async () => { throw new Error('fetch should not run'); },
+  }).getHealth();
+
+  assert.deepEqual(health('', 'http://127.0.0.1:8766/v1'), { configured: false, transcription: false, speech: true });
+  assert.deepEqual(health('https://voice.example/v1'), { configured: true, transcription: true, speech: true });
+});
+
+test('a backend failure is told in words, not as JSON', async () => {
+  const errorFor = async (body: string) => {
+    const result = await createVoiceService({
+      defaults,
+      timeoutMs: 1_000,
+      fetchBackend: async () => new Response(body, { status: 400 }),
+    }).synthesizeSpeech({ text: 'Read this', overrides: {} });
+    return result.ok ? null : result.error;
+  };
+
+  assert.equal(await errorFor('{"error":"unknown voice"}'), 'unknown voice');
+  assert.equal(await errorFor('{"error":{"message":"Input too long","code":"x"}}'), 'Input too long');
+  assert.equal(await errorFor('plain text'), 'plain text');
+  assert.equal(await errorFor('{"detail":"other shape"}'), '{"detail":"other shape"}');
+  assert.equal(await errorFor(''), 'voice backend error');
 });
 
 test('transcribes with injected fetch and request-level credential/model overrides', async () => {

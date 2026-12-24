@@ -12,7 +12,7 @@ const MAX_DEVICE_NAME_CHARS = 40;
  * not exist on `http://<LAN IP>` and could not coordinate two devices anyway.
  */
 export function createAssistantDevices(deps: {
-  store: Pick<typeof assistantDb, 'upsertDevice' | 'listDevices' | 'renameDevice' | 'setDeviceSelected'>;
+  store: Pick<typeof assistantDb, 'upsertDevice' | 'listDevices' | 'renameDevice' | 'setDeviceSelected' | 'deleteDevice'>;
   config: { get(key: string): string | null; set(key: string, value: string): void };
   now(): number;
 }) {
@@ -22,6 +22,7 @@ export function createAssistantDevices(deps: {
     deps.store.setDeviceSelected(deviceId, selected);
     deps.config.set(DEVICE_CHOSEN_KEY, '1');
   };
+  const isConnected = (deviceId: string) => [...tabs.values()].some((tab) => tab.deviceId === deviceId);
   const isVoiceEnabled = () => deps.config.get(VOICE_ENABLED_KEY) !== '0';
 
   return {
@@ -74,6 +75,13 @@ export function createAssistantDevices(deps: {
       const trimmed = name.trim().slice(0, MAX_DEVICE_NAME_CHARS).trim();
       if (trimmed) {
         deps.store.renameDevice(deviceId, trimmed);
+      }
+    },
+
+    /** An open one stays: its tab registered only once, and would be left without its row. */
+    forget(deviceId: string): void {
+      if (!isConnected(deviceId)) {
+        deps.store.deleteDevice(deviceId);
       }
     },
 

@@ -19,6 +19,7 @@ function createWorld() {
     ignored: new Set<string>(),
     listing: null as (() => Promise<Running[]>) | null,
     askedElsewhere: [] as string[],
+    outsideEndings: new Map<string, 'completed' | 'failed' | 'stopped'>(),
     finished: [] as Array<{ sessionId: string; outcome: string }>,
     requested: [] as string[],
     changes: 0,
@@ -31,6 +32,7 @@ function createWorld() {
       world.askedElsewhere.push(sessionId);
       return world.openElsewhere.has(sessionId);
     },
+    readOutsideEnding: async (sessionId) => world.outsideEndings.get(sessionId) ?? 'completed',
     isIgnored: (sessionId) => world.ignored.has(sessionId),
     onFinished: (event) => { world.finished.push(event); },
     onApprovalRequested: (event) => { world.requested.push(`${event.sessionId}:${event.requestId}`); },
@@ -184,6 +186,28 @@ test('an outside session waiting for approval is not finished', async () => {
   assert.deepEqual(world.finished, [{ sessionId: 'a', outcome: 'completed' }]);
 });
 
+test('an outside session that ended without a reply is failed', async () => {
+  const { world, monitor } = createWorld();
+  world.running = [{ sessionId: 'a', startedAt: 10 }];
+  await monitor.tick();
+  world.running = [];
+  world.outsideEndings.set('a', 'failed');
+  await monitor.tick();
+  assert.deepEqual(world.finished, [{ sessionId: 'a', outcome: 'failed' }]);
+});
+
+test('an outside session the user interrupted is not reported', async () => {
+  const { world, monitor } = createWorld();
+  world.running = [{ sessionId: 'a', startedAt: 10 }];
+  await monitor.tick();
+  world.running = [];
+  world.outsideEndings.set('a', 'stopped');
+  await monitor.tick();
+  await monitor.tick();
+  assert.deepEqual(world.finished, []);
+  assert.deepEqual(monitor.snapshot().running, []);
+});
+
 test('each approval request is reported once and leaves the snapshot when answered', async () => {
   const { world, monitor } = createWorld();
   world.running = [{ sessionId: 'a', startedAt: 10 }];
@@ -247,6 +271,7 @@ test('a subscriber that throws does not stop the others from being reported', as
     listPendingApprovals: () => [],
     readRunResult: () => ok(),
     isStillOpenElsewhere: async () => false,
+    readOutsideEnding: async () => 'completed',
     isIgnored: () => false,
     onFinished: ({ sessionId }) => { finished.push(sessionId); if (sessionId === 'a') throw new Error('database is locked'); },
     onApprovalRequested: () => {},
@@ -267,6 +292,7 @@ test('a look that fails is logged, never thrown, and what settled during it is s
     listPendingApprovals: () => [],
     readRunResult: () => ok(),
     isStillOpenElsewhere: async () => false,
+    readOutsideEnding: async () => 'completed',
     isIgnored: () => { if (fails) throw new Error('database is locked'); return false; },
     onFinished: ({ sessionId }) => { finished.push(sessionId); },
     onApprovalRequested: () => {},

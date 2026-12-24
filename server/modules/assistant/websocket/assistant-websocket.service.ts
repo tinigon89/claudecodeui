@@ -50,6 +50,8 @@ function parseCommand(raw: string): AssistantCommand | null {
       return isId(data.deviceId) && isName(data.name)
         ? { type: 'rename-device', deviceId: data.deviceId, name: data.name }
         : null;
+    case 'forget-device':
+      return isId(data.deviceId) ? { type: 'forget-device', deviceId: data.deviceId } : null;
     case 'read-summary':
       return { type: 'read-summary' };
     case 'set-voice':

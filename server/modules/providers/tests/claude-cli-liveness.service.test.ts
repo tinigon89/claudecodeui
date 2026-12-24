@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { readClaudeCliSessionStatus } from '@/modules/providers/services/claude-cli-liveness.service.js';
+import { listBusyClaudeCliSessions, readClaudeCliSessionStatus } from '@/modules/providers/services/claude-cli-liveness.service.js';
 
 /** Points the CLI's session registry at a temp home holding the given files. */
 async function withRegistry(files: Record<string, unknown>, runTest: () => Promise<void>): Promise<void> {
@@ -54,5 +54,33 @@ test('a session open in two processes counts as working while either is', { conc
     '2.json': { sessionId: 'twice', pid: process.pid, status: 'busy' },
   }, async () => {
     assert.equal(await readClaudeCliSessionStatus('twice'), 'busy');
+  });
+});
+
+test('without a registry every session is gone', { concurrency: false }, async () => {
+  await withRegistry({}, async () => {
+    await rm(path.join(os.homedir(), '.claude', 'sessions'), { recursive: true });
+    assert.equal(await readClaudeCliSessionStatus('any'), 'gone');
+    assert.deepEqual(await listBusyClaudeCliSessions(), []);
+  });
+});
+
+test('an unreadable registry is an error for one session, and an empty list for the poll', { concurrency: false }, async () => {
+  await withRegistry({}, async () => {
+    const registry = path.join(os.homedir(), '.claude', 'sessions');
+    await rm(registry, { recursive: true });
+    await writeFile(registry, 'not a directory', 'utf8');
+    await assert.rejects(readClaudeCliSessionStatus('any'));
+    assert.deepEqual(await listBusyClaudeCliSessions(), []);
+  });
+});
+
+test('a busy session counts from when it became busy, not from when its terminal opened', { concurrency: false }, async () => {
+  await withRegistry({
+    '1.json': { sessionId: 'new-cli', pid: process.pid, status: 'busy', startedAt: 1_000, statusUpdatedAt: 9_000 },
+    '2.json': { sessionId: 'old-cli', pid: process.pid, status: 'busy', startedAt: 2_000 },
+  }, async () => {
+    const busy = await listBusyClaudeCliSessions();
+    assert.deepEqual(busy.map((entry) => [entry.providerSessionId, entry.startedAt]).sort(), [['new-cli', 9_000], ['old-cli', 2_000]]);
   });
 });

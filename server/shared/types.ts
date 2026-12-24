@@ -1862,7 +1862,8 @@ export type VoiceServiceResult<TValue> =
  * contract with handwritten fetch fakes and never patch global state.
  */
 export type VoiceService = {
-  getHealth(): { configured: boolean };
+  /** `configured`: the main backend. Speech can also come from one of its own. */
+  getHealth(): { configured: boolean; transcription: boolean; speech: boolean };
   transcribe(input: {
     audio: VoiceAudioUpload;
     overrides: VoiceRequestOverrides;
@@ -2032,6 +2033,8 @@ export type AssistantCommand =
   | { type: 'set-voice-enabled'; enabled: boolean }
   | { type: 'set-device-selected'; deviceId: string; selected: boolean }
   | { type: 'rename-device'; deviceId: string; name: string }
+  /** Ignored while the device has a tab open. */
+  | { type: 'forget-device'; deviceId: string }
   | { type: 'read-summary' }
   | { type: 'set-voice'; voice: string }
   | { type: 'preview-voice'; voice: string };

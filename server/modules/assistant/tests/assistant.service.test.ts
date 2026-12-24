@@ -17,6 +17,7 @@ function createWorld(t: TestContext) {
   const resolved: Array<{ requestId: string; allow: boolean }> = [];
   const summaries = new Map<string, (value: { summary: string; needsAttention: boolean } | null) => void>();
   const viewed = new Set<string>();
+  const forgotten: string[] = [];
   let speakers: string[] = ['c1'];
   const voices = { listed: [] as AssistantVoice[], chosen: null as string | null };
   let clock = 100;
@@ -55,6 +56,7 @@ function createWorld(t: TestContext) {
       isBeingViewed: (sessionId) => viewed.has(sessionId),
       setSelected: () => {},
       rename: () => {},
+      forget: (deviceId) => { forgotten.push(deviceId); },
       isVoiceEnabled: () => true,
       setVoiceEnabled: () => {},
     },
@@ -82,7 +84,7 @@ function createWorld(t: TestContext) {
   const flushPromises = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
   return {
-    service, pending, running, resolved, viewed, frames, connect, voices, flushPromises,
+    service, pending, running, resolved, viewed, forgotten, frames, connect, voices, flushPromises,
     failStore: (fails: boolean) => { storeFails = fails; },
     setSpeakers: (ids: string[]) => { speakers = ids; },
     tick: (ms: number) => { t.mock.timers.tick(ms); },
@@ -376,6 +378,13 @@ test('preview-voice speaks only to the tab that asked, and does not change the c
   ]);
   assert.deepEqual(world.spoken('c1'), []);
   assert.equal(world.state().voice, null);
+});
+
+test('forget-device forgets that device', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.receive('c1', { type: 'forget-device', deviceId: 'old-phone' });
+  assert.deepEqual(world.forgotten, ['old-phone']);
 });
 
 test('the voice list appears when the voice server is up, and goes when it is not', async (t) => {

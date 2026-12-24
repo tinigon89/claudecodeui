@@ -15,6 +15,8 @@ type MonitorDependencies = {
   readRunResult(sessionId: string): { exitCode: number; aborted: boolean; completedAt: number } | null;
   /** Whether a session working outside the app left the list without being idle, e.g. to ask for approval. */
   isStillOpenElsewhere(sessionId: string): Promise<boolean>;
+  /** How a turn the app did not drive ended; `stopped` by the user. */
+  readOutsideEnding(sessionId: string): Promise<AssistantOutcome | 'stopped'>;
   isIgnored(sessionId: string): boolean;
   onFinished(event: { sessionId: string; outcome: AssistantOutcome }): void;
   onApprovalRequested(event: { sessionId: string } & MonitorPendingApproval): void;
@@ -65,15 +67,19 @@ export function createAssistantMonitor(deps: MonitorDependencies) {
     const latest = deps.readRunResult(sessionId);
     const result = latest && (!activity || latest.completedAt >= activity.seenAt) ? latest : null;
 
-    if (!result && await deps.isStillOpenElsewhere(sessionId)) {
-      return;
+    let ending: AssistantOutcome | 'stopped';
+    if (result) {
+      ending = result.aborted ? 'stopped' : result.exitCode === 0 ? 'completed' : 'failed';
+    } else {
+      if (await deps.isStillOpenElsewhere(sessionId)) {
+        return;
+      }
+      ending = await deps.readOutsideEnding(sessionId);
     }
     active.delete(sessionId);
-    if (result?.aborted) {
-      return;
+    if (ending !== 'stopped') {
+      notify(() => deps.onFinished({ sessionId, outcome: ending }));
     }
-    const outcome: AssistantOutcome = result && result.exitCode !== 0 ? 'failed' : 'completed';
-    notify(() => deps.onFinished({ sessionId, outcome }));
   };
 
   const look = async (): Promise<void> => {

@@ -35,3 +35,7 @@ export {
 // readClaudeCliSessionStatus: used by the assistant module to tell a terminal
 // session that finished from one that stopped to ask something.
 export { readClaudeCliSessionStatus } from './services/claude-cli-liveness.service.js';
+
+// readClaudeTurnEnding: used by the assistant module to tell a terminal session
+// that answered from one that failed or was interrupted.
+export { readClaudeTurnEnding } from './services/claude-turn-ending.service.js';

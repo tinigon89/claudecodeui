@@ -54,7 +54,7 @@ test('malformed messages are ignored and keep the connection', () => {
     'not json', 'null', '[]', '"text"', { type: 'constructor' }, { type: 'unknown' },
     { ...presence, deviceId: '' }, { ...presence, deviceId: 'x'.repeat(101) }, { ...presence, visible: 'yes' }, { ...presence, attentive: undefined }, { ...presence, viewingSessionId: 5 },
     { type: 'mark-seen', sessionId: 5 }, { type: 'resolve-approval', requestId: 'r1', allow: 'true' }, { type: 'resolve-approval', allow: true },
-    { type: 'set-voice-enabled' }, { type: 'set-device-selected', deviceId: 'd1' }, { type: 'rename-device', deviceId: 'd1', name: 5 },
+    { type: 'set-voice-enabled' }, { type: 'set-device-selected', deviceId: 'd1' }, { type: 'rename-device', deviceId: 'd1', name: 5 }, { type: 'forget-device' },
     { type: 'set-voice' }, { type: 'set-voice', voice: 'mai anh\n' }, { type: 'preview-voice', voice: 'Mai Anh' },
   ]) {
     say(bad);
@@ -72,6 +72,7 @@ test('every command reaches the service typed', () => {
     { type: 'set-voice-enabled', enabled: false },
     { type: 'set-device-selected', deviceId: 'd1', selected: true },
     { type: 'rename-device', deviceId: 'd1', name: 'PC' },
+    { type: 'forget-device', deviceId: 'd1' },
     { type: 'read-summary' },
     { type: 'set-voice', voice: 'mai-anh' }, { type: 'preview-voice', voice: 'truc-ly' },
   ];

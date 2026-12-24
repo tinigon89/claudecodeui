@@ -16,6 +16,7 @@ function createWorld() {
       listDevices: () => rows.map((row) => ({ ...row })),
       renameDevice: (deviceId, name) => { for (const row of rows) if (row.deviceId === deviceId) row.name = name; },
       setDeviceSelected: (deviceId, selected) => { for (const row of rows) if (row.deviceId === deviceId) row.selected = selected; },
+      deleteDevice: (deviceId) => { rows.splice(0, rows.length, ...rows.filter((row) => row.deviceId !== deviceId)); },
     },
     config: { get: (key) => config.get(key) ?? null, set: (key, value) => { config.set(key, value); } },
     now: () => (clock += 1),
@@ -117,6 +118,16 @@ test('a session counts as viewed only in a visible, focused tab somebody is usin
   assert.equal(devices.isBeingViewed('s2'), false);
   devices.disconnect('c1');
   assert.equal(devices.isBeingViewed('s1'), false);
+});
+
+test('a device is forgotten only while none of its tabs is open', () => {
+  const { devices } = createWorld();
+  devices.updatePresence('c1', tab());
+  devices.updatePresence('c2', tab({ deviceId: 'phone', deviceName: 'Điện thoại' }));
+  devices.disconnect('c1');
+  devices.forget('phone');
+  devices.forget('pc');
+  assert.deepEqual(devices.list().map((device) => device.deviceId), ['phone']);
 });
 
 test('rename trims, keeps at most 40 characters and ignores an empty name', () => {
