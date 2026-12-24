@@ -1,5 +1,5 @@
-import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-
+import { projectAccess } from '@/modules/members/index.js';
+import { broadcastToConnectedClients, connectedClientUsers } from '@/modules/websocket/index.js';
 import type {
   InMemorySideQuestionsStore,
   LLMProvider,
@@ -7,6 +7,7 @@ import type {
   SideQuestionEvent,
   SideQuestionRuntime,
 } from '@/shared/types.js';
+
 import { createInMemorySideQuestionsStore } from './side-questions.store.js';
 
 type SideQuestionsServiceDependencies = {
@@ -50,12 +51,15 @@ export const MAX_SIDE_QUESTIONS_PER_SESSION = 50;
 export const MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION = 3;
 
 /**
- * Broadcasts a side-question event to every connected chat client. The
- * default `notify` for `ask`/`dismiss` below; tests inject their own to
- * assert on the events without a real websocket.
+ * Broadcasts a side-question event to every connected chat client allowed to
+ * read its session: the event carries question and answer text, so a member
+ * receives it only for a shared project. The default `notify` for
+ * `ask`/`dismiss` below; tests inject their own to assert on the events without
+ * a real websocket.
  */
 function broadcastSideQuestionEvent(event: SideQuestionEvent): void {
-  broadcastToConnectedClients(JSON.stringify(event));
+  broadcastToConnectedClients(JSON.stringify(event), (client) =>
+    projectAccess.canAccessSession(connectedClientUsers.get(client), event.sessionId));
 }
 
 /**

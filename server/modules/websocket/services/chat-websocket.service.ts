@@ -383,6 +383,8 @@ async function dispatchRun(
     return { started: false, error: 'A run is already in progress for this session.' };
   }
 
+  run.startedByMember = actor.isMember;
+
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
@@ -742,6 +744,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * take it: the run has ended, its turn has already been reported complete, or
  * the provider cannot write into a running turn. The client then sends the
  * message the ordinary way, so nothing typed is lost to the race.
+ *
+ * A member is refused with `MEMBER_FORBIDDEN` when a member did not start the
+ * running turn, which has none of the member limits.
  */
 async function handleChatSteer(
   ws: WebSocket,
@@ -767,6 +772,17 @@ async function handleChatSteer(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
+  if (actor.isMember && run?.status === 'running' && !run.startedByMember) {
+    sendProtocolError(
+      ws,
+      'MEMBER_FORBIDDEN',
+      'You cannot send a message into a turn that an administrator started.',
+      sessionId,
+      { messageId },
+    );
+    return;
+  }
+
   const steered = run?.status === 'running'
     ? await dependencies.runtime.steer(provider, sessionId, content, {
       images: attachments.filter(isImageAttachmentDescriptor),

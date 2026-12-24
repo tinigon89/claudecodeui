@@ -17,6 +17,7 @@ import {
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
+import { sideQuestionsService } from '@/modules/providers/index.js';
 import { handleChatConnection, runDetachedChatTurn } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import {
@@ -432,4 +433,94 @@ test('an admin still reaches the assistant socket', async () => {
   const result = await connectOverNetwork('admin', '/assistant-ws');
   assert.equal(result.code, 'open');
   assert.equal(result.assistantCalls, 1);
+});
+
+/** Starts a turn for `sender` that stays running, then has `steerer` steer into it. */
+async function steerIntoRunningTurn(senderRole: 'admin' | 'member', steererRole: 'admin' | 'member') {
+  let reply: Record<string, unknown> = {};
+  const steered: string[] = [];
+  await withFixture(async (fixture) => {
+    let finishRun = () => {};
+    const runtime = {
+      ...(createRuntime([]) as object),
+      run: () => new Promise<void>((resolve) => { finishRun = resolve; }),
+      steer: async (_provider: string, _sessionId: string, content: string) => {
+        steered.push(content);
+        return true;
+      },
+    } as never;
+    const open = (role: 'admin' | 'member') => {
+      const socket = createFakeSocket();
+      const user = role === 'admin' ? adminUser(fixture) : memberUser(fixture);
+      handleChatConnection(socket as never, { user } as never, { runtime });
+      return socket;
+    };
+
+    const sender = open(senderRole);
+    sender.emit('message', JSON.stringify({ type: 'chat.send', sessionId: A_SESSION, content: 'work' }));
+    const steerer = open(steererRole);
+    steerer.emit('message', JSON.stringify({
+      type: 'chat.steer', sessionId: A_SESSION, content: 'also this', messageId: 'm1',
+    }));
+    reply = await waitForFrame(steerer, (frame) => frame.kind === 'protocol_error' || frame.kind === 'chat_steer_accepted');
+    finishRun();
+    await waitForFrame(sender, (frame) => frame.kind === 'complete');
+  });
+  return { reply, steered };
+}
+
+test('a member cannot steer into a turn an admin started', async () => {
+  const { reply, steered } = await steerIntoRunningTurn('admin', 'member');
+  assert.equal(reply.kind, 'protocol_error');
+  assert.equal(reply.code, 'MEMBER_FORBIDDEN');
+  assert.equal(reply.sessionId, A_SESSION);
+  assert.equal(typeof reply.messageId, 'string');
+  assert.deepEqual(steered, []);
+});
+
+test('a member can steer into a turn a member started', async () => {
+  const { reply, steered } = await steerIntoRunningTurn('member', 'member');
+  assert.equal(reply.kind, 'chat_steer_accepted');
+  assert.deepEqual(steered, ['also this']);
+});
+
+test('an admin can steer into any turn', async () => {
+  for (const sender of ['admin', 'member'] as const) {
+    const { reply, steered } = await steerIntoRunningTurn(sender, 'admin');
+    assert.equal(reply.kind, 'chat_steer_accepted', `${sender} turn`);
+    assert.deepEqual(steered, ['also this']);
+  }
+});
+
+// A side question's events carry its question and answer text.
+test('side question events reach a member only for shared projects', async () => {
+  await withFixture(async (fixture) => {
+    const member = connect(memberUser(fixture));
+    const admin = connect(adminUser(fixture));
+    const sideQuestions = sideQuestionsService;
+    const runtime = {
+      askSideQuestion: async () => ({ status: 'done' as const, answer: 'secret' }),
+    };
+    const ask = (sessionId: string, sideQuestionId: string) => sideQuestions.ask({
+      sessionId,
+      provider: 'claude',
+      providerSessionId: null,
+      projectPath: null,
+      sideQuestionId,
+      question: 'why?',
+      model: null,
+    }, runtime);
+    const sessionsSeen = (socket: FakeSocket) => socket.frames
+      .filter((frame) => frame.kind === 'side_question')
+      .map((frame) => `${String(frame.sessionId)}:${String(frame.phase)}`);
+
+    await ask(B_SESSION, 'qb');
+    sideQuestions.dismiss(B_SESSION, 'qb');
+    assert.deepEqual(sessionsSeen(member), []);
+    assert.deepEqual(sessionsSeen(admin), [`${B_SESSION}:started`, `${B_SESSION}:done`, `${B_SESSION}:dismissed`]);
+
+    await ask(A_SESSION, 'qa');
+    assert.deepEqual(sessionsSeen(member), [`${A_SESSION}:started`, `${A_SESSION}:done`]);
+    assert.equal(admin.frames.length, 5);
+  });
 });

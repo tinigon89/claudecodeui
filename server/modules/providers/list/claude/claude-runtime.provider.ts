@@ -1487,7 +1487,7 @@ async function queryClaudeSDK(
     sdkOptions.disallowedTools = wanted.disallowedTools;
   };
 
-  /** Whether a new turn can run here: only while held, and only the same conversation in the same place. */
+  /** Whether a new turn can run here: only while held, and only the same conversation in the same place under the same limits. */
   const canContinueWith = (turnOptions: AnyRecord): boolean => {
     const entry = getSession(sessionId);
     return Boolean(
@@ -1501,6 +1501,9 @@ async function queryClaudeSDK(
       && !turnOptions.resumeAnchorId
       && !turnOptions.resumeFromScratch
       && (turnOptions.cwd || '') === (options.cwd || '')
+      // Member limits are set at launch: a member's turn must not join a process
+      // started without them, nor an admin's turn one started with them.
+      && Boolean(turnOptions.memberRestricted) === Boolean(options.memberRestricted)
       && Boolean(turnOptions.unattended) === Boolean(options.unattended)
       && context.resolveProviderSessionId(sessionId) === capturedSessionId
       && queryInstance.setModel

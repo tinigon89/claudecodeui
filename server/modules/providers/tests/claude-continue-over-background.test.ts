@@ -339,3 +339,36 @@ for (const [name, options] of [
     });
   });
 }
+
+// The launch options hold a member inside the project folder, and a later turn
+// cannot change them, so a turn joins only a process started for the same kind of user.
+test("a member turn does not join a process started without the member limits", async () => {
+  await withHeldSession(async ({ held, fresh, send }) => {
+    const second = send('change the title', { memberRestricted: true });
+    await waitFor(() => fresh.options !== null);
+    assert.equal(held.stdin.length, 1, 'nothing is written to the held process');
+    assert.equal(fresh.options?.settings?.permissions?.blockWritesOutsideWorkingDirectories, true);
+    fresh.emit(init(), say('done'), result());
+    await waitFor(() => completes(second.sent).length === 1);
+  });
+});
+
+test('an admin turn does not join a process started for a member', async () => {
+  await withHeldSession(async ({ held, fresh, send }) => {
+    const second = send('change the title');
+    await waitFor(() => fresh.options !== null);
+    assert.equal(held.stdin.length, 1);
+    fresh.emit(init(), say('done'), result());
+    await waitFor(() => completes(second.sent).length === 1);
+  }, { firstOptions: { memberRestricted: true } });
+});
+
+test("a member's next turn joins the member's own held process", async () => {
+  await withHeldSession(async ({ held, fresh, send }) => {
+    const second = send('change the title', { memberRestricted: true });
+    await waitFor(() => held.stdin.length === 2);
+    assert.equal(fresh.options, null);
+    held.emit(init(), echo(held.stdin[1].uuid), say('done'), result());
+    await second.done;
+  }, { firstOptions: { memberRestricted: true } });
+});

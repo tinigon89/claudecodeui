@@ -18,7 +18,8 @@ export const connectedClients = new Set<RealtimeClientConnection>();
 /**
  * Who each chat connection belongs to, recorded by `handleChatConnection`.
  *
- * Read by `session-upsert-broadcast.service.ts` to keep member sockets to the
+ * Read by `session-upsert-broadcast.service.ts`, and through the barrel by the
+ * providers module's `side-questions.service.ts`, to keep member sockets to the
  * events of their shared projects. A weak map so a closed socket's entry goes
  * with it; a connection with no entry is treated like an admin's.
  */

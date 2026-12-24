@@ -34,6 +34,11 @@ type ChatRun = {
    * conversation where it was.
    */
   replacesProviderSession: boolean;
+  /**
+   * Set when a project member's turn started this run. A member may steer only
+   * into such a run: any other one runs without the member limits.
+   */
+  startedByMember: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -257,6 +262,7 @@ export const chatRunRegistry = {
       provider: input.provider,
       providerSessionId: input.providerSessionId,
       replacesProviderSession: false,
+      startedByMember: false,
       status: 'running',
       lastSeq: 0,
       events: [],
