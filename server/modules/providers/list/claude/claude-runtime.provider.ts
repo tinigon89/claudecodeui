@@ -45,6 +45,7 @@ import {
 } from '@/modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
 import type {
+  PendingApprovalOrigin,
   AnyRecord,
   BackgroundTaskSummary,
   ProviderModelsDefinition,
@@ -1664,6 +1665,7 @@ async function queryClaudeSDK(
           signal: elicitationOptions?.signal,
           metadata: {
             _sessionId: sessionId || capturedSessionId || null,
+            _memberRestricted: Boolean(options.memberRestricted),
             _toolName: MCP_ELICITATION_TOOL_NAME,
             _input: input,
             _receivedAt: new Date(),
@@ -1729,6 +1731,7 @@ async function queryClaudeSDK(
           // Keyed by the app session id so `chat.subscribe` can look pending
           // approvals up directly; provider id only for legacy callers.
           _sessionId: sessionId || capturedSessionId || null,
+          _memberRestricted: Boolean(options.memberRestricted),
           _toolName: toolName,
           _input: input,
           _receivedAt: new Date(),
@@ -2320,6 +2323,18 @@ function getActiveClaudeSDKSessions() {
 }
 
 /**
+ * Says whose pending approval `requestId` is. `memberRestricted` comes from the
+ * options its process was launched with, so it stays right for a superseded
+ * process that is still asking while a newer run holds the session.
+ */
+function describePendingApproval(requestId: string): PendingApprovalOrigin | null {
+  const resolver = pendingToolApprovals.get(requestId);
+  return resolver
+    ? { sessionId: resolver._sessionId ?? null, memberRestricted: resolver._memberRestricted === true }
+    : null;
+}
+
+/**
  * Get pending tool approvals for a specific session.
  * @param {string} sessionId - The session ID
  * @returns {Array} Array of pending permission request objects
@@ -2490,6 +2505,7 @@ export const claudeRuntime = {
   permissions: {
     resolve: resolveToolApproval,
     listPending: getPendingApprovalsForSession,
+    describe: describePendingApproval,
   },
   listBackgroundWork: listClaudeSDKBackgroundWork,
   stopBackgroundTask: stopClaudeSDKTask,
@@ -2509,6 +2525,7 @@ export {
   getActiveClaudeSDKSessions,
   resolveToolApproval,
   getPendingApprovalsForSession,
+  describePendingApproval,
   reconnectSessionWriter,
   extractTokenBudget,
   extractCumulativeTokenBudget

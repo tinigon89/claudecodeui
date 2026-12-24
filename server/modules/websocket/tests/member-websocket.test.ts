@@ -472,7 +472,8 @@ async function steerIntoRunningTurn(senderRole: 'admin' | 'member', steererRole:
 test('a member cannot steer into a turn an admin started', async () => {
   const { reply, steered } = await steerIntoRunningTurn('admin', 'member');
   assert.equal(reply.kind, 'protocol_error');
-  assert.equal(reply.code, 'MEMBER_FORBIDDEN');
+  // The code the client answers by queueing the text as the next turn.
+  assert.equal(reply.code, 'STEER_UNAVAILABLE');
   assert.equal(reply.sessionId, A_SESSION);
   assert.equal(typeof reply.messageId, 'string');
   assert.deepEqual(steered, []);
@@ -523,4 +524,58 @@ test('side question events reach a member only for shared projects', async () =>
     assert.deepEqual(sessionsSeen(member), [`${A_SESSION}:started`, `${A_SESSION}:done`]);
     assert.equal(admin.frames.length, 5);
   });
+});
+
+/**
+ * Answers one pending prompt as `role`, and reports what reached the runtime
+ * and what the answering socket was told.
+ */
+async function answerPrompt(
+  role: 'admin' | 'member',
+  pending: { sessionId: string; memberRestricted: boolean } | null,
+) {
+  const resolved: string[] = [];
+  let frames: Array<Record<string, unknown>> = [];
+  await withFixture(async (fixture) => {
+    const runtime = {
+      ...(createRuntime([]) as object),
+      describePendingApproval: () => pending,
+      resolveToolApproval: (requestId: string) => { resolved.push(requestId); },
+    } as never;
+    const socket = createFakeSocket();
+    const user = role === 'admin' ? adminUser(fixture) : memberUser(fixture);
+    handleChatConnection(socket as never, { user } as never, { runtime });
+    socket.emit('message', JSON.stringify({ type: 'chat.permission-response', requestId: 'r1', allow: true }));
+    await new Promise((resolve) => { setTimeout(resolve, 25); });
+    frames = socket.frames;
+  });
+  return { resolved, frames };
+}
+
+test("a member cannot answer the prompt of an admin's run", async () => {
+  const { resolved, frames } = await answerPrompt('member', { sessionId: A_SESSION, memberRestricted: false });
+  assert.deepEqual(resolved, [], 'the request stays pending for the admin');
+  assert.equal(frames[0]?.code, 'MEMBER_FORBIDDEN');
+  // Naming no session: the client would otherwise idle the running turn.
+  assert.equal(frames[0]?.sessionId, null);
+});
+
+test('a member cannot answer a prompt of an unshared session, or one nothing is waiting on', async () => {
+  for (const pending of [{ sessionId: B_SESSION, memberRestricted: true }, null]) {
+    const { resolved } = await answerPrompt('member', pending);
+    assert.deepEqual(resolved, [], JSON.stringify(pending));
+  }
+});
+
+test("a member can answer the prompt of a member's run", async () => {
+  const { resolved, frames } = await answerPrompt('member', { sessionId: A_SESSION, memberRestricted: true });
+  assert.deepEqual(resolved, ['r1']);
+  assert.deepEqual(frames, []);
+});
+
+test('an admin can answer any prompt', async () => {
+  for (const pending of [{ sessionId: B_SESSION, memberRestricted: false }, { sessionId: A_SESSION, memberRestricted: true }, null]) {
+    const { resolved } = await answerPrompt('admin', pending);
+    assert.deepEqual(resolved, ['r1']);
+  }
 });

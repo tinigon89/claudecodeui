@@ -8,6 +8,9 @@ import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-s
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
   abortClaudeSDKSession,
+  describePendingApproval,
+  getPendingApprovalsForSession,
+  resolveToolApproval,
   listClaudeSDKBackgroundWork,
   queryClaudeSDK,
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
@@ -371,4 +374,20 @@ test("a member's next turn joins the member's own held process", async () => {
     held.emit(init(), echo(held.stdin[1].uuid), say('done'), result());
     await second.done;
   }, { firstOptions: { memberRestricted: true } });
+});
+
+// The websocket gateway lets a member answer only the prompts of a member's run.
+test('a pending approval says whether its process runs under the member limits', async () => {
+  for (const memberRestricted of [true, false]) {
+    await withHeldSession(async ({ held }) => {
+      const canUseTool = held.options?.canUseTool as CanUseTool;
+      const answer = canUseTool('Bash', { command: 'ls' });
+      const [pending] = getPendingApprovalsForSession(SESSION_ID);
+      const requestId = pending.requestId as string;
+      assert.deepEqual(describePendingApproval(requestId), { sessionId: SESSION_ID, memberRestricted });
+      resolveToolApproval(requestId, { allow: false });
+      await answer;
+      assert.equal(describePendingApproval(requestId), null);
+    }, { firstOptions: { memberRestricted } });
+  }
 });

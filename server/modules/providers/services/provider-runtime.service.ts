@@ -5,6 +5,7 @@ import { sessionsService } from '@/modules/providers/services/sessions.service.j
 import { keepAwakeService } from '@/modules/system/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type {
+  PendingApprovalOrigin,
   AnyRecord,
   LLMProvider,
   ProviderPermissionDecision,
@@ -135,6 +136,16 @@ export function createProviderRuntimeService(
       for (const provider of dependencies.listProviders()) {
         provider.runtime.permissions?.resolve(requestId, decision);
       }
+    },
+
+    describePendingApproval(requestId: string): PendingApprovalOrigin | null {
+      for (const provider of dependencies.listProviders()) {
+        const origin = provider.runtime.permissions?.describe?.(requestId);
+        if (origin) {
+          return origin;
+        }
+      }
+      return null;
     },
 
     getPendingApprovalsForSession(sessionId: string): unknown[] {

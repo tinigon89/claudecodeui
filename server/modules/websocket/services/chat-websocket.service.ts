@@ -31,6 +31,7 @@ import type {
   AuthenticatedWebSocketRequest,
   AuthenticatedWebSocketUser,
   LLMProvider,
+  PendingApprovalOrigin,
   ProviderPermissionDecision,
   ProviderRuntimeWriter,
   SideQuestion,
@@ -98,6 +99,8 @@ export type ProviderRuntimeGateway = SideQuestionRuntime & {
   hasBackgroundWork(sessionId: string): boolean;
   resolveToolApproval(requestId: string, payload: ProviderPermissionDecision): void;
   getPendingApprovalsForSession(sessionId: string): unknown[];
+  /** Whose pending approval a request id is, or null when nothing waits on it. */
+  describePendingApproval(requestId: string): PendingApprovalOrigin | null;
 };
 
 type ChatWebSocketDependencies = {
@@ -745,8 +748,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * the provider cannot write into a running turn. The client then sends the
  * message the ordinary way, so nothing typed is lost to the race.
  *
- * A member is refused with `MEMBER_FORBIDDEN` when a member did not start the
- * running turn, which has none of the member limits.
+ * A turn no member started has none of the member limits, so a member's steer
+ * into one is refused the same way and becomes the member's own next turn.
  */
 async function handleChatSteer(
   ws: WebSocket,
@@ -772,18 +775,7 @@ async function handleChatSteer(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
-  if (actor.isMember && run?.status === 'running' && !run.startedByMember) {
-    sendProtocolError(
-      ws,
-      'MEMBER_FORBIDDEN',
-      'You cannot send a message into a turn that an administrator started.',
-      sessionId,
-      { messageId },
-    );
-    return;
-  }
-
-  const steered = run?.status === 'running'
+  const steered = run?.status === 'running' && (!actor.isMember || run.startedByMember)
     ? await dependencies.runtime.steer(provider, sessionId, content, {
       images: attachments.filter(isImageAttachmentDescriptor),
       files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
@@ -976,9 +968,27 @@ function handleChatSubscribe(
  * pending approval resolver (Claude is the only provider with interactive
  * approvals today, but the message is intentionally provider-neutral).
  */
-function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDependencies): void {
+function handlePermissionResponse(
+  ws: WebSocket,
+  actor: RunActor,
+  user: AuthenticatedWebSocketUser | undefined,
+  data: AnyRecord,
+  dependencies: ChatWebSocketDependencies,
+): void {
   if (typeof data.requestId !== 'string' || data.requestId.length === 0) {
     return;
+  }
+
+  // A member answers only for a member's run in a shared project: an approval
+  // on any other run would act without the member limits. The request stays
+  // pending. No sessionId on the refusal, which would idle the running turn in
+  // the client.
+  if (actor.isMember) {
+    const origin = dependencies.runtime.describePendingApproval(data.requestId);
+    if (!origin?.memberRestricted || !origin.sessionId || !projectAccess.canAccessSession(user, origin.sessionId)) {
+      sendProtocolError(ws, 'MEMBER_FORBIDDEN', 'You cannot answer this permission request.');
+      return;
+    }
   }
 
   dependencies.runtime.resolveToolApproval(data.requestId, {
@@ -1150,7 +1160,7 @@ export function handleChatConnection(
           handleChatSubscribe(ws, user, data, dependencies);
           return;
         case 'chat.permission-response':
-          handlePermissionResponse(data, dependencies);
+          handlePermissionResponse(ws, actor, user, data, dependencies);
           return;
         default:
           sendProtocolError(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${messageType}".`);

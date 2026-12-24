@@ -921,6 +921,18 @@ export type ProviderPermissionDecision = {
 export type ProviderRuntimePermissionGateway = {
   resolve(requestId: string, decision: ProviderPermissionDecision): void;
   listPending(sessionId: string): unknown[];
+  /**
+   * Whose prompt `requestId` is: its app session, and whether the process
+   * asking runs under the project-member limits. Null when nothing is waiting
+   * on that id. A runtime without it has no prompt a member may answer.
+   */
+  describe?(requestId: string): PendingApprovalOrigin | null;
+};
+
+/** Where one pending approval came from, used to decide who may answer it. */
+export type PendingApprovalOrigin = {
+  sessionId: string | null;
+  memberRestricted: boolean;
 };
 
 /**
