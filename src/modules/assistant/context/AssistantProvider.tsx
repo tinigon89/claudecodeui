@@ -1,0 +1,244 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+
+import {
+  getAssistantDeviceId,
+  getDefaultDeviceName,
+  rememberAssistantAudioEnabled,
+  wasAssistantAudioEnabled,
+} from '@/modules/assistant/utils/assistantDevice';
+import { speakVietnamese, stopVietnameseSpeech, unlockVietnameseSpeech } from '@/modules/assistant/utils/vietnameseSpeech';
+import { useAuth } from '@/modules/auth';
+import { buildWebSocketUrl } from '@/shared/context/WebSocketContext';
+import { setAssistantVoiceActive } from '@/shared/spokenSessionNames';
+import type { AssistantFrame, AssistantState } from '@/shared/types';
+import { IS_PLATFORM } from '@/shared/utils';
+
+const RECONNECT_DELAY_MS = 3000;
+
+/** Phones count a press as a user action only at the click after it, computers at the press itself. */
+const UNLOCKING_EVENTS = ['pointerdown', 'click', 'keydown'] as const;
+
+type AssistantContextType = {
+  /** Null until the server sent the first board. Kept while the connection is down. */
+  state: AssistantState | null;
+  connected: boolean;
+  deviceId: string;
+  /** Whether the browser lets this tab play sound now. */
+  audioReady: boolean;
+  /** Why this device could not read the last report. */
+  speechProblem: 'no-voice' | 'blocked' | null;
+  /** Must be called inside a tap or a key press. */
+  enableAudio: () => void;
+  /** Without a session: everything on the board. */
+  markSeen: (sessionId?: string) => void;
+  resolveApproval: (requestId: string, allow: boolean) => void;
+  setVoiceEnabled: (enabled: boolean) => void;
+  setDeviceSelected: (deviceId: string, selected: boolean) => void;
+  renameDevice: (deviceId: string, name: string) => void;
+  readSummary: () => void;
+  setVoice: (voice: string) => void;
+  previewVoice: (voice: string) => void;
+};
+
+const AssistantContext = createContext<AssistantContextType | null>(null);
+
+/** The assistant's board, devices and actions; used by this module's page and sidebar entry. */
+export function useAssistant(): AssistantContextType {
+  const context = useContext(AssistantContext);
+  if (!context) {
+    throw new Error('useAssistant must be used within an AssistantProvider');
+  }
+  return context;
+}
+
+/**
+ * Rendered by ProjectWorkspaceRoute around the whole workspace, so reports are read
+ * aloud on every page. Owns this tab's one connection to the assistant.
+ */
+export function AssistantProvider({ viewingSessionId, children }: { viewingSessionId: string | null; children: ReactNode }) {
+  const { isLoading: isAuthLoading, token, user } = useAuth();
+  const isSignedIn = IS_PLATFORM || (!isAuthLoading && Boolean(user));
+  const socketRef = useRef<WebSocket | null>(null);
+  // The board, devices and voices as the server last sent them; the page and the badge show them.
+  const [state, setState] = useState<AssistantState | null>(null);
+  // Lets the page say that what it shows may be old.
+  const [connected, setConnected] = useState(false);
+  // The browser gives no way to ask this; it is known only from trying to play.
+  const [audioReady, setAudioReady] = useState(false);
+  // Shown on the page, because a device that stays silent looks like one with nothing to report.
+  const [speechProblem, setSpeechProblem] = useState<AssistantContextType['speechProblem']>(null);
+  const deviceId = getAssistantDeviceId();
+
+  const send = useCallback((message: Record<string, unknown>) => {
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(message));
+    }
+  }, []);
+
+  const sendPresence = useCallback(() => {
+    send({
+      type: 'presence',
+      deviceId,
+      deviceName: getDefaultDeviceName(),
+      visible: document.visibilityState === 'visible',
+      focused: document.hasFocus(),
+      viewingSessionId,
+      audioReady,
+    });
+  }, [audioReady, deviceId, send, viewingSessionId]);
+
+  // The socket outlives a change of session, so it reads the latest sender through a ref.
+  const sendPresenceRef = useRef(sendPresence);
+  useEffect(() => {
+    sendPresenceRef.current = sendPresence;
+    sendPresence();
+  }, [sendPresence]);
+
+  useEffect(() => {
+    const handleChange = () => sendPresenceRef.current();
+    window.addEventListener('focus', handleChange);
+    window.addEventListener('blur', handleChange);
+    document.addEventListener('visibilitychange', handleChange);
+    return () => {
+      window.removeEventListener('focus', handleChange);
+      window.removeEventListener('blur', handleChange);
+      document.removeEventListener('visibilitychange', handleChange);
+    };
+  }, []);
+
+  const speak = useCallback(async (text: string, voice: string | null) => {
+    const result = await speakVietnamese(text, voice);
+    setSpeechProblem(result === 'spoken' ? null : result);
+    if (result === 'blocked') {
+      setAudioReady(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSignedIn) {
+      return undefined;
+    }
+
+    let isClosed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const connect = () => {
+      const url = buildWebSocketUrl('/assistant-ws', token);
+      if (!url) {
+        return;
+      }
+
+      const socket = new WebSocket(url);
+      socketRef.current = socket;
+      socket.onopen = () => {
+        setConnected(true);
+        sendPresenceRef.current();
+      };
+      socket.onmessage = (event) => {
+        let frame: AssistantFrame;
+        try {
+          frame = JSON.parse(event.data);
+        } catch (error) {
+          console.error('Error parsing assistant message:', error);
+          return;
+        }
+        if (frame.type === 'state') {
+          setState(frame.state);
+        } else if (frame.type === 'speak') {
+          void speak(frame.text, frame.voice);
+        }
+      };
+      // Also reached when an attempt fails, so a server that restarts is found again.
+      socket.onclose = () => {
+        if (isClosed) {
+          return;
+        }
+        setConnected(false);
+        reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
+      };
+    };
+    connect();
+
+    return () => {
+      isClosed = true;
+      clearTimeout(reconnectTimer);
+      const socket = socketRef.current;
+      socketRef.current = null;
+      if (socket) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.close();
+      }
+      setConnected(false);
+    };
+  }, [isSignedIn, speak, token]);
+
+  const unlock = useCallback(async (isRequested: boolean) => {
+    const isAllowed = await unlockVietnameseSpeech();
+    if (isAllowed) {
+      rememberAssistantAudioEnabled();
+      setAudioReady(true);
+      setSpeechProblem(null);
+    } else if (isRequested) {
+      setSpeechProblem('blocked');
+    }
+  }, []);
+
+  // Every page load starts silent. On a device the user turned on before, the first
+  // tap anywhere is enough, so nobody has to press the button again.
+  useEffect(() => {
+    if (audioReady) {
+      return undefined;
+    }
+
+    const handleInteraction = () => {
+      if (wasAssistantAudioEnabled()) {
+        void unlock(false);
+      }
+    };
+    for (const event of UNLOCKING_EVENTS) {
+      document.addEventListener(event, handleInteraction, true);
+    }
+    return () => {
+      for (const event of UNLOCKING_EVENTS) {
+        document.removeEventListener(event, handleInteraction, true);
+      }
+    };
+  }, [audioReady, unlock]);
+
+  const voiceEnabled = state?.voiceEnabled ?? true;
+  useEffect(() => {
+    if (!voiceEnabled) {
+      stopVietnameseSpeech();
+    }
+  }, [voiceEnabled]);
+
+  const isReadAloud = connected && voiceEnabled
+    && Boolean(state?.devices.some((device) => device.selected && device.connected && device.audioReady));
+  useEffect(() => {
+    setAssistantVoiceActive(isReadAloud);
+    return () => setAssistantVoiceActive(false);
+  }, [isReadAloud]);
+
+  const value = useMemo<AssistantContextType>(() => ({
+    state,
+    connected,
+    deviceId,
+    audioReady,
+    speechProblem,
+    enableAudio: () => void unlock(true),
+    markSeen: (sessionId) => send({ type: 'mark-seen', sessionId }),
+    resolveApproval: (requestId, allow) => send({ type: 'resolve-approval', requestId, allow }),
+    setVoiceEnabled: (enabled) => send({ type: 'set-voice-enabled', enabled }),
+    setDeviceSelected: (id, selected) => send({ type: 'set-device-selected', deviceId: id, selected }),
+    renameDevice: (id, name) => send({ type: 'rename-device', deviceId: id, name }),
+    readSummary: () => send({ type: 'read-summary' }),
+    setVoice: (voice) => send({ type: 'set-voice', voice }),
+    previewVoice: (voice) => send({ type: 'preview-voice', voice }),
+  }), [audioReady, connected, deviceId, send, speechProblem, state, unlock]);
+
+  return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
+}

@@ -69,6 +69,14 @@ let projectsForSpokenNames: Project[] = [];
 /** When this tab last announced each session event; a repeat inside the window stays silent. */
 const lastAnnouncedAt = new Map<string, number>();
 
+/** True while the assistant reads its reports aloud, which already say the session's name. Written by `setAssistantVoiceActive`. */
+let isAssistantVoiceActive = false;
+
+/** Silences the spoken names while a device reads the assistant's reports; the assistant module calls it. */
+export const setAssistantVoiceActive = (active: boolean): void => {
+  isAssistantVoiceActive = active;
+};
+
 /** Shares the sidebar's project list; the projects state calls it when its list changes, and with [] when it goes away. */
 export const setProjectsForSpokenNames = (projects: Project[]): void => {
   projectsForSpokenNames = projects;
@@ -147,8 +155,9 @@ const getVoiceLanguage = (text: string): string => {
   return languages.includes(uiLanguage.split('-')[0]) ? uiLanguage : languages[0];
 };
 
-/** Reports whether a spoken name is wanted now: the chime is on, and so is the spoken name. */
-const isSpokenNameWanted = (): boolean => isNotificationSoundEnabled() && readStoredUiPreferences().speakSessionNames;
+/** Reports whether a spoken name is wanted now: the chime is on, so is the spoken name, and the assistant does not say it. */
+const isSpokenNameWanted = (): boolean =>
+  !isAssistantVoiceActive && isNotificationSoundEnabled() && readStoredUiPreferences().speakSessionNames;
 
 /**
  * Hands `text` to the browser's speech synthesis once the chime has played.

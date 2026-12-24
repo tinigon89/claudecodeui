@@ -4,7 +4,7 @@ import i18next from 'i18next';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
-import { playSessionNotification, setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
+import { playSessionNotification, setAssistantVoiceActive, setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import { installFakeLocks, installFakeSpeechSynthesis, installQueuedFakeSpeechSynthesis } from '@/shared/tests/fakeSpeechSynthesis';
 import type { HeardUtterance } from '@/shared/tests/fakeSpeechSynthesis';
 import type { Project } from '@/shared/types';
@@ -354,4 +354,17 @@ test('does nothing in a browser without speech synthesis', async () => {
   // Neither call may throw.
   await playSessionNotification({ event: 'finished', sessionId: 'factory' });
   await vi.advanceTimersByTimeAsync(400);
+});
+
+test('stays silent while the assistant voice is active', async () => {
+  setAssistantVoiceActive(true);
+  try {
+    void playSessionNotification({ event: 'finished', sessionId: 'factory' });
+    assert.deepEqual(await spokenAfterChime(), []);
+  } finally {
+    setAssistantVoiceActive(false);
+  }
+
+  void playSessionNotification({ event: 'attention', sessionId: 'factory' });
+  assert.deepEqual(await spokenAfterChime(), ['voxkey, Factory']);
 });
