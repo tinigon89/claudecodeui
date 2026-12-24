@@ -7,8 +7,10 @@ import test from 'node:test';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
+  getPendingApprovalsForSession,
   listClaudeSDKBackgroundWork,
   queryClaudeSDK,
+  resolveToolApproval,
   stopClaudeSDKTask,
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
@@ -363,4 +365,72 @@ test('a turn whose tool emits no task events still holds on the static rule', as
 
     assert.equal(script.released(), false, 'Monitor reports no task, so the launch rule decides');
   });
+});
+
+test('a held process is not let go while an approval is waiting', { concurrency: false }, async (t) => {
+  // An agent left running after the turn can ask for approval, and the user may
+  // answer hours later. The CLI is silent meanwhile, so the idle ceiling
+  // (BG_WAIT_CEILING_MS, 30 minutes) must re-arm instead of closing stdin.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const drain = async () => {
+    for (let round = 0; round < 50; round += 1) {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
+  };
+  const waitForImmediate = async (condition: () => boolean) => {
+    for (let round = 0; round < 2000 && !condition(); round += 1) {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
+    assert.ok(condition(), 'condition never became true');
+  };
+
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-runtime-hold-'));
+  const { createQuery, script } = createScriptedQuery();
+  const sent: NormalizedMessage[] = [];
+  const writer = { send: (message: NormalizedMessage) => { sent.push(message); }, userId: null };
+  const sessions = new ClaudeSessionsProvider({ getLiveRunStartTime: () => null });
+  type CanUseTool = (toolName: string, input: unknown) => Promise<{ behavior: string }>;
+  let canUseTool: CanUseTool | undefined;
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => CLAUDE_PREDEFINED_MODELS as never,
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+    createQuery: (input) => {
+      canUseTool = (input.options as unknown as { canUseTool: CanUseTool }).canUseTool;
+      return createQuery(input);
+    },
+  };
+
+  try {
+    const done = queryClaudeSDK('hello', { sessionId: SESSION_ID, cwd }, writer as never, context);
+    script.emit(init());
+    script.emit(toolUse('toolu_agent', 'Agent', { prompt: 'ask', subagent_type: 'general-purpose', run_in_background: true }));
+    script.emit(taskStarted('a1', 'toolu_agent', 'local_agent'));
+    script.emit(ack('toolu_agent', 'Async agent launched successfully.', { status: 'async_launched', agentId: 'a1' }));
+    script.emit(result());
+    await waitForImmediate(() => sent.some((message) => message.kind === 'complete'));
+    await drain();
+
+    const answer = canUseTool!('AskUserQuestion', { questions: [] });
+    const [pending] = getPendingApprovalsForSession(SESSION_ID);
+    assert.ok(pending, 'the question is waiting');
+
+    t.mock.timers.tick(30 * 60 * 1000);
+    await drain();
+    assert.equal(script.released(), false, 'the hold outlives the ceiling while the user has not answered');
+
+    resolveToolApproval(pending.requestId as string, { allow: true });
+    assert.equal((await answer).behavior, 'allow');
+
+    // Answered: the ceiling is a backstop again, so silence still ends the hold.
+    t.mock.timers.tick(30 * 60 * 1000);
+    await waitForImmediate(() => script.released());
+
+    script.end();
+    await done;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

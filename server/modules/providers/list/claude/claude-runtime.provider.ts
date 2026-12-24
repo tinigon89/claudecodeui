@@ -1299,6 +1299,12 @@ async function queryClaudeSDK(
     }
     idleReleaseTimer = setTimeout(() => {
       idleReleaseTimer = null;
+      // Waiting for the user is not silence: a background agent's approval can
+      // stay open for hours, and closing stdin now would cancel it.
+      if (sessionKey() && getPendingApprovalsForSession(sessionKey()!).length > 0) {
+        scheduleRelease();
+        return;
+      }
       maybeReleasePromptStream(true);
     }, BG_WAIT_CEILING_MS);
     // Never let the hold keep the server process alive on its own.
