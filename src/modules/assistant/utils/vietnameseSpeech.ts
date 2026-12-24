@@ -18,8 +18,8 @@ const BROWSER_VOICES_TIMEOUT_MS = 2000;
 /** A clip whose end never arrives (a phone call, a browser bug) is given up on after this, so later reports are heard. */
 const readingLimitMs = (text: string): number => 15_000 + text.length * 150;
 
-/** A few samples of silence, to start the element inside a tap. */
-const SILENT_WAV = 'data:audio/wav;base64,UklGRiwAAABmbXQgEAAAAAEAAQBAHwAAQB8AAAEACABkYXRhCAAAAICAgICAgICA';
+/** 10 ms of silence (8 kHz, 8 bit, mono), to start the element inside a tap. */
+const SILENT_WAV = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
 
 let audio: HTMLAudioElement | null = null;
 let isUnlocked = false;

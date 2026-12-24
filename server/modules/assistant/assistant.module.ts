@@ -72,7 +72,7 @@ async function isStillOpenElsewhere(sessionId: string): Promise<boolean> {
   return status === 'busy' || status === 'other';
 }
 
-/** Runs without a window. If CloudCLI is killed it lives on, and the next start uses it as it is. */
+/** Runs without a window. On Windows it ends with CloudCLI even when that is killed; elsewhere it lives on, and the next start uses it. */
 function spawnVoiceServer(executable: string) {
   const child = spawn(executable, [], { stdio: 'ignore', windowsHide: true });
   return {

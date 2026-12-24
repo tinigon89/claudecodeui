@@ -16,6 +16,13 @@ type FakeUtterance = {
   onerror: ((event: { error: string }) => void) | null;
 };
 
+/** Browsers refuse a clip whose header is wrong, so the stand-in does as well. */
+const isWav = (dataUrl: string): boolean => {
+  const bytes = Buffer.from(dataUrl.split(',')[1], 'base64');
+  return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 16) === 'WAVEfmt '
+    && bytes.readUInt32LE(4) === bytes.length - 8 && bytes.readUInt32LE(40) === bytes.length - 44 && bytes.length > 44;
+};
+
 /**
  * Installs stand-ins for everything that makes sound in a browser, none of which
  * jsdom has: the audio element, blob URLs and speech synthesis. `events` lists what
@@ -43,6 +50,9 @@ export const installFakeSpeech = (options: { browserVoices?: string[]; synthesis
         throw Object.assign(new Error(audio.refuse), { name: audio.refuse });
       }
       if (this.src.startsWith('data:')) {
+        if (!isWav(this.src)) {
+          throw Object.assign(new Error('no supported source'), { name: 'NotSupportedError' });
+        }
         events.push('unlock');
         return;
       }
