@@ -19,6 +19,12 @@ const RECONNECT_DELAY_MS = 3000;
 /** Phones count a press as a user action only at the click after it, computers at the press itself. */
 const UNLOCKING_EVENTS = ['pointerdown', 'click', 'keydown'] as const;
 
+/** After this long without a touch the user may have walked away, so a finish on the open session is news again. */
+const ATTENTION_MS = 60_000;
+/** Mouse moves come in streams; one a second is enough to know. */
+const ATTENTION_STEP_MS = 1000;
+const ATTENTION_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove'] as const;
+
 type AssistantContextType = {
   /** Null until the server sent the first board. Kept while the connection is down. */
   state: AssistantState | null;
@@ -68,6 +74,8 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
   const [audioReady, setAudioReady] = useState(false);
   // Shown on the page, because a device that stays silent looks like one with nothing to report.
   const [speechProblem, setSpeechProblem] = useState<AssistantContextType['speechProblem']>(null);
+  // A session left open in front is not being looked at, so its result must still be reported.
+  const [attentive, setAttentive] = useState(true);
   const deviceId = getAssistantDeviceId();
 
   const send = useCallback((message: Record<string, unknown>) => {
@@ -84,10 +92,11 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
       deviceName: getDefaultDeviceName(),
       visible: document.visibilityState === 'visible',
       focused: document.hasFocus(),
+      attentive,
       viewingSessionId,
       audioReady,
     });
-  }, [audioReady, deviceId, send, viewingSessionId]);
+  }, [attentive, audioReady, deviceId, send, viewingSessionId]);
 
   // The socket outlives a change of session, so it reads the latest sender through a ref.
   const sendPresenceRef = useRef(sendPresence);
@@ -105,6 +114,36 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
       window.removeEventListener('focus', handleChange);
       window.removeEventListener('blur', handleChange);
       document.removeEventListener('visibilitychange', handleChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    let touchedAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handleTouch = () => {
+      const now = Date.now();
+      if (timer !== undefined && now - touchedAt < ATTENTION_STEP_MS) {
+        return;
+      }
+      touchedAt = now;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        setAttentive(false);
+      }, ATTENTION_MS);
+      setAttentive(true);
+    };
+    handleTouch();
+    window.addEventListener('focus', handleTouch);
+    for (const event of ATTENTION_EVENTS) {
+      document.addEventListener(event, handleTouch, { capture: true, passive: true });
+    }
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', handleTouch);
+      for (const event of ATTENTION_EVENTS) {
+        document.removeEventListener(event, handleTouch, { capture: true });
+      }
     };
   }, []);
 

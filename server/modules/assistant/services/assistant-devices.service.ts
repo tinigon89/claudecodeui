@@ -64,7 +64,8 @@ export function createAssistantDevices(deps: {
     },
 
     isBeingViewed(sessionId: string): boolean {
-      return [...tabs.values()].some((tab) => tab.visible && tab.focused && tab.viewingSessionId === sessionId);
+      return [...tabs.values()].some((tab) =>
+        tab.visible && tab.focused && tab.attentive && tab.viewingSessionId === sessionId);
     },
 
     setSelected: select,

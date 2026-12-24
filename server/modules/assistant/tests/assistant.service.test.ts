@@ -20,6 +20,8 @@ function createWorld(t: TestContext) {
   let speakers: string[] = ['c1'];
   const voices = { listed: [] as AssistantVoice[], chosen: null as string | null };
   let clock = 100;
+  let storeFails = false;
+  const unseen = () => rows.filter((row) => !row.seen).map(({ seen: _seen, ...row }) => row);
 
   const service = createAssistantService({
     snapshot: () => ({
@@ -40,7 +42,7 @@ function createWorld(t: TestContext) {
         const row = rows.find((entry) => entry.sessionId === sessionId && entry.finishedAt === finishedAt);
         if (row) Object.assign(row, { summary, outcome });
       },
-      listUnseen: () => rows.filter((row) => !row.seen).map(({ seen: _seen, ...row }) => row),
+      listUnseen: () => { if (storeFails) throw new Error('database is locked'); return unseen(); },
       markSeen: (sessionId) => { for (const row of rows) if (sessionId === null || row.sessionId === sessionId) row.seen = true; },
     },
     devices: {
@@ -74,13 +76,14 @@ function createWorld(t: TestContext) {
     frames.set(id, []);
     service.register(id, (frame) => { frames.get(id)!.push(frame as Frame); });
     service.receive(id, { type: 'presence', presence: {
-      deviceId: id, deviceName: 'Máy tính', visible: true, focused: true, viewingSessionId: null, audioReady: true, ...overrides,
+      deviceId: id, deviceName: 'Máy tính', visible: true, focused: true, attentive: true, viewingSessionId: null, audioReady: true, ...overrides,
     } });
   };
   const flushPromises = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
   return {
     service, pending, running, resolved, viewed, frames, connect, voices, flushPromises,
+    failStore: (fails: boolean) => { storeFails = fails; },
     setSpeakers: (ids: string[]) => { speakers = ids; },
     tick: (ms: number) => { t.mock.timers.tick(ms); },
     summarize: async (sessionId: string, value: { summary: string; needsAttention: boolean } | null) => {
@@ -161,7 +164,7 @@ test('opening a session on any focused tab marks it seen', async (t) => {
   world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
   assert.equal(world.board().finished.length, 1);
   world.service.receive('c2', { type: 'presence', presence: {
-    deviceId: 'c2', deviceName: 'Điện thoại', visible: true, focused: true, viewingSessionId: 's1', audioReady: false,
+    deviceId: 'c2', deviceName: 'Điện thoại', visible: true, focused: true, attentive: true, viewingSessionId: 's1', audioReady: false,
   } });
   assert.deepEqual(world.board().finished, []);
   await world.summarize('s1', { summary: 'Xong.', needsAttention: false });
@@ -258,6 +261,48 @@ test('the detail shows exactly what is being approved', (t) => {
     'b.ts\nhello',
     '{\n  "to": "a@example.com",\n  "body": "Chào"\n}',
   ]);
+});
+
+test('nothing the tool would be given is left out of the detail', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [
+    { ...bash('r1'), input: { command: 'npm test', description: 'Chạy test', timeout: 60_000 } },
+    { ...bash('r2'), input: { command: 'npm test', dangerouslyDisableSandbox: true } },
+    { ...bash('r3'), toolName: 'mcp__ops__run', input: { host: 'production', command: 'restart app', description: 'x' } },
+    { ...bash('r4'), toolName: 'Write', input: { file_path: 'b.ts', content: 'hello', mode: 'append' } },
+  ]);
+  world.service.handleMonitorChange();
+  assert.deepEqual(world.board().waiting.map((item) => item.detail), [
+    'npm test',
+    'npm test\n{\n  "dangerouslyDisableSandbox": true\n}',
+    '{\n  "host": "production",\n  "command": "restart app",\n  "description": "x"\n}',
+    'b.ts\nhello\n{\n  "mode": "append"\n}',
+  ]);
+});
+
+test('requests are listed in the order they arrived, so a new one never pushes an older one down', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [{ ...bash('new'), receivedAt: 20 }]);
+  world.pending.set('s2', [{ ...bash('old'), receivedAt: 10 }]);
+  world.service.handleMonitorChange();
+  assert.deepEqual(world.board().waiting.map((item) => item.requestId), ['old', 'new']);
+});
+
+test('a database error while pushing is logged, and the next push works', (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const world = createWorld(t);
+  world.connect('c1');
+  world.tick(100);
+  world.failStore(true);
+  world.service.handleMonitorChange();
+  world.tick(100);
+  assert.equal(log.mock.callCount(), 1);
+  world.failStore(false);
+  world.pending.set('s1', [bash('r1')]);
+  world.service.handleMonitorChange();
+  assert.equal(world.board().waiting.length, 1);
 });
 
 test('read-summary speaks only to the tab that asked', async (t) => {

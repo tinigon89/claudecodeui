@@ -12,6 +12,12 @@ type SpeechResult = 'spoken' | 'blocked' | 'no-voice';
 /** Longest wait for the AI voice, which includes loading its model after a quiet spell. */
 const AI_VOICE_TIMEOUT_MS = 10_000;
 
+/**
+ * Sentences are asked for together up to this length. A whole report can take the
+ * voice server longer than the limit above, and with parts the first is heard sooner.
+ */
+const PART_CHARS = 120;
+
 /** Longest wait for the browser's voice list, which Chrome fills after the page loads. */
 const BROWSER_VOICES_TIMEOUT_MS = 2000;
 
@@ -31,6 +37,20 @@ let stopSignal = new AbortController();
 const getAudio = (): HTMLAudioElement => (audio ??= new Audio());
 
 const isErrorNamed = (error: unknown, name: string): boolean => error instanceof Error && error.name === name;
+
+/** Whole sentences, grouped to about `PART_CHARS`. A full stop inside a word, as in 1.37, ends nothing. */
+const splitIntoParts = (text: string): string[] => {
+  const parts: string[] = [];
+  for (const sentence of text.match(/\S[^]*?(?:[.!?…]+(?=\s)|$)/g) ?? []) {
+    const last = parts.at(-1);
+    if (last !== undefined && last.length + sentence.length < PART_CHARS) {
+      parts[parts.length - 1] = `${last} ${sentence}`;
+    } else {
+      parts.push(sentence);
+    }
+  }
+  return parts;
+};
 
 /** Resolves at the first of `subscribe`'s callback, `timeoutMs`, or a stop. */
 const waitFor = (
@@ -138,17 +158,37 @@ const speakNow = async (text: string, voice: string | null, stopped: AbortSignal
     return 'spoken';
   }
 
-  const clip = await fetchAiVoice(text, voice, stopped);
-  if (clip && !stopped.aborted) {
-    const result = await playClip(clip, text, stopped);
-    if (result !== 'failed') {
+  const parts = splitIntoParts(text);
+  // Also ends the request for a part that will not be played after all.
+  const requests = new AbortController();
+  const abort = () => requests.abort();
+  stopped.addEventListener('abort', abort);
+  try {
+    let next = parts.length > 0 ? fetchAiVoice(parts[0], voice, requests.signal) : null;
+    for (let index = 0; next; index += 1) {
+      const clip = await next;
+      if (stopped.aborted) {
+        return 'spoken';
+      }
+      // Asked for while this part plays, so the voice does not pause between them.
+      next = clip && index + 1 < parts.length ? fetchAiVoice(parts[index + 1], voice, requests.signal) : null;
+      const result = clip ? await playClip(clip, parts[index], stopped) : 'failed';
+      if (stopped.aborted) {
+        return 'spoken';
+      }
       if (result === 'blocked') {
         isUnlocked = false;
+        return 'blocked';
       }
-      return result;
+      if (result === 'failed') {
+        return await speakWithBrowser(parts.slice(index).join(' '), stopped);
+      }
     }
+    return 'spoken';
+  } finally {
+    stopped.removeEventListener('abort', abort);
+    abort();
   }
-  return stopped.aborted ? 'spoken' : speakWithBrowser(text, stopped);
 };
 
 /**

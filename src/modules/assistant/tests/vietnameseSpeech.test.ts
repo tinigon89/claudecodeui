@@ -144,6 +144,45 @@ test('two texts are read one after the other', async () => {
   assert.equal(heard.elements.length, 1);
 });
 
+test('a long report is asked for a few sentences at a time, the next part while one plays', async () => {
+  const heard = installFakeSpeech();
+  heard.audio.hold = true;
+  const { speakVietnamese } = await load();
+  const long = (name: string) => `${name} xong. Đã sửa lỗi gửi mail khi mất mạng và chạy lại toàn bộ test, tất cả đều qua.`;
+  const text = [long('Một'), long('Hai'), long('Ba')].join(' ');
+
+  const result = speakVietnamese(text, null);
+  await vi.waitFor(() => assert.deepEqual(heard.events, ['play blob:1']));
+  await vi.waitFor(() => assert.equal(requests.length, 2));
+  for (const part of [2, 3]) {
+    heard.elements[0].end();
+    await vi.waitFor(() => assert.equal(heard.events.at(-1), `play blob:${part}`));
+  }
+  heard.elements[0].end();
+  assert.equal(await result, 'spoken');
+
+  const parts = requests.map((request) => (JSON.parse(String(request.init.body)) as { text: string }).text);
+  assert.equal(parts.join(' '), text);
+  assert.ok(parts.length === 3 && parts.every((part) => part.length < 120 && part.endsWith('.')), JSON.stringify(parts));
+});
+
+test('short sentences are read together, and a version number is not an end', async () => {
+  installFakeSpeech();
+  const { speakVietnamese } = await load();
+  await speakVietnamese('A xong. Đã lên bản 1.37.14. B bị lỗi.', null);
+  assert.deepEqual(requests.map((request) => request.init.body), [JSON.stringify({ text: 'A xong. Đã lên bản 1.37.14. B bị lỗi.' })]);
+});
+
+test('once the AI voice fails, the rest of that report stays with the browser voice', async () => {
+  const heard = installFakeSpeech({ browserVoices: ['vi-VN'] });
+  const { speakVietnamese } = await load();
+  const sentence = 'Đã sửa lỗi gửi mail khi mất mạng và chạy lại toàn bộ test, tất cả đều qua hết rồi.';
+  answer = async () => (requests.length === 1 ? wav() : refused());
+  assert.equal(await speakVietnamese([sentence, sentence, sentence].join(' '), null), 'spoken');
+  assert.deepEqual(heard.events, ['play blob:1', 'end blob:1', `browser vi-VN: ${sentence} ${sentence}`]);
+  assert.equal(requests.length, 2);
+});
+
 test('a clip that never reports its end does not hold back the next one for good', async () => {
   vi.useFakeTimers();
   const heard = installFakeSpeech();

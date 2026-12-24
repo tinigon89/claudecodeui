@@ -24,7 +24,7 @@ function createWorld() {
 }
 
 const tab = (overrides: Partial<AssistantPresence> = {}): AssistantPresence => ({
-  deviceId: 'pc', deviceName: 'Máy tính', visible: true, focused: false, viewingSessionId: null, audioReady: true, ...overrides,
+  deviceId: 'pc', deviceName: 'Máy tính', visible: true, focused: false, attentive: true, viewingSessionId: null, audioReady: true, ...overrides,
 });
 
 test('two tabs on one device give one speaker, the focused one', () => {
@@ -103,11 +103,14 @@ test('voice off gives no speakers and keeps the selection', () => {
   assert.deepEqual(world.devices.pickSpeakers(), ['c1']);
 });
 
-test('a session counts as viewed only in a visible, focused tab', () => {
+test('a session counts as viewed only in a visible, focused tab somebody is using', () => {
   const { devices } = createWorld();
   devices.updatePresence('c1', tab({ viewingSessionId: 's1' }));
   assert.equal(devices.isBeingViewed('s1'), false);
   devices.updatePresence('c1', tab({ viewingSessionId: 's1', visible: false, focused: true }));
+  assert.equal(devices.isBeingViewed('s1'), false);
+  // Left open in front while the user went away.
+  devices.updatePresence('c1', tab({ viewingSessionId: 's1', focused: true, attentive: false }));
   assert.equal(devices.isBeingViewed('s1'), false);
   devices.updatePresence('c1', tab({ viewingSessionId: 's1', focused: true }));
   assert.equal(devices.isBeingViewed('s1'), true);

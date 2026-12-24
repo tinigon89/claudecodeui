@@ -101,3 +101,22 @@ test('stop() cancels a pending window', (t) => {
   t.mock.timers.tick(20_000);
   assert.deepEqual(spoken, []);
 });
+
+test('a failed check while speaking is logged, and the next report still comes', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const log = t.mock.method(console, 'error', () => {});
+  let fails = true;
+  const spoken: string[] = [];
+  const announcer = createAssistantAnnouncer({
+    windowMs: 10,
+    isStillNews: () => { if (fails) throw new Error('database is locked'); return true; },
+    speak: (text) => { spoken.push(text); },
+  });
+  announcer.push(done('A'));
+  t.mock.timers.tick(10);
+  assert.equal(log.mock.callCount(), 1);
+  fails = false;
+  announcer.push(done('B'));
+  t.mock.timers.tick(10);
+  assert.deepEqual(spoken, ['A xong. B xong.']);
+});

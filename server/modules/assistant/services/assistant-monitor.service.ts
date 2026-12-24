@@ -87,9 +87,9 @@ export function createAssistantMonitor(deps: MonitorDependencies) {
     }
 
     const now = Date.now();
+    const running = new Map(listed.filter((entry) => !deps.isIgnored(entry.sessionId)).map((entry) => [entry.sessionId, entry]));
     const settledNow = [...settled];
     settled.clear();
-    const running = new Map(listed.filter((entry) => !deps.isIgnored(entry.sessionId)).map((entry) => [entry.sessionId, entry]));
 
     for (const [sessionId, entry] of running) {
       const known = active.get(sessionId);
@@ -152,7 +152,12 @@ export function createAssistantMonitor(deps: MonitorDependencies) {
   /** Ticks never overlap; calls made during one share the tick that follows it. */
   const tick = (): Promise<void> => {
     if (!currentTick) {
-      currentTick = look().finally(() => { currentTick = null; });
+      currentTick = look()
+        // Nobody awaits a tick, and an unhandled rejection would end the server.
+        .catch((error: unknown) => {
+          console.error('[Assistant] Could not look at the sessions', { error: error instanceof Error ? error.message : String(error) });
+        })
+        .finally(() => { currentTick = null; });
       return currentTick;
     }
     nextTick ??= currentTick.then(() => {

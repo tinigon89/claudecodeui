@@ -27,7 +27,7 @@ function connect() {
 }
 
 const presence = {
-  type: 'presence', deviceId: 'd1', deviceName: 'Máy tính', visible: true, focused: true, viewingSessionId: null, audioReady: false,
+  type: 'presence', deviceId: 'd1', deviceName: 'Máy tính', visible: true, focused: true, attentive: true, viewingSessionId: null, audioReady: false,
 };
 
 test('the first presence registers the tab, later ones only update it', () => {
@@ -52,7 +52,7 @@ test('malformed messages are ignored and keep the connection', () => {
   say(presence);
   for (const bad of [
     'not json', 'null', '[]', '"text"', { type: 'constructor' }, { type: 'unknown' },
-    { ...presence, deviceId: '' }, { ...presence, deviceId: 'x'.repeat(101) }, { ...presence, visible: 'yes' }, { ...presence, viewingSessionId: 5 },
+    { ...presence, deviceId: '' }, { ...presence, deviceId: 'x'.repeat(101) }, { ...presence, visible: 'yes' }, { ...presence, attentive: undefined }, { ...presence, viewingSessionId: 5 },
     { type: 'mark-seen', sessionId: 5 }, { type: 'resolve-approval', requestId: 'r1', allow: 'true' }, { type: 'resolve-approval', allow: true },
     { type: 'set-voice-enabled' }, { type: 'set-device-selected', deviceId: 'd1' }, { type: 'rename-device', deviceId: 'd1', name: 5 },
     { type: 'set-voice' }, { type: 'set-voice', voice: 'mai anh\n' }, { type: 'preview-voice', voice: 'Mai Anh' },

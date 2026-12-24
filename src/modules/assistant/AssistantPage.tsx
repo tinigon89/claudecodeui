@@ -10,6 +10,9 @@ import { Button, Card, ScrollArea } from '@/shared/ui';
 
 const CLOCK_REFRESH_MS = 30_000;
 
+/** How long a request must stay in its place before it can be decided. */
+const DECISION_DELAY_MS = 1000;
+
 /** Fingers need 44 px; a mouse does not. */
 const ACTION_CLASS = 'h-11 sm:h-9';
 
@@ -25,12 +28,11 @@ type SessionRowProps = {
   /** Shown after the session's name, such as how long it has been running. */
   note?: string;
   onOpen: () => void;
-  actions?: ReactNode;
   children?: ReactNode;
 };
 
 /** The project first: that is how the user thinks of their work, and session names are often a whole prompt. */
-function SessionRow({ projectName, sessionName, note, onOpen, actions, children }: SessionRowProps) {
+function SessionRow({ projectName, sessionName, note, onOpen, children }: SessionRowProps) {
   return (
     <Card className="space-y-2 p-3 shadow-none">
       <div className="flex flex-wrap items-center gap-2">
@@ -39,44 +41,46 @@ function SessionRow({ projectName, sessionName, note, onOpen, actions, children 
           <p className="line-clamp-2 break-words text-xs text-muted-foreground">{sessionName}</p>
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
         </div>
-        <div className="flex flex-shrink-0 flex-wrap gap-2">
-          {actions}
-          <Button variant="outline" size="sm" className={ACTION_CLASS} aria-label={`Mở ${sessionName}`} onClick={onOpen}>Mở</Button>
-        </div>
+        <Button variant="outline" size="sm" className={ACTION_CLASS} aria-label={`Mở ${sessionName}`} onClick={onOpen}>Mở</Button>
       </div>
       {children}
     </Card>
   );
 }
 
-function ApprovalRow({ item, connected, onDecide, onOpen }: {
+function ApprovalRow({ item, position, connected, onDecide, onOpen }: {
   item: AssistantApprovalItem;
+  position: number;
   connected: boolean;
   onDecide: (allow: boolean) => void;
   onOpen: () => void;
 }) {
   // The request stays on the board until the server answers; a second press must not count.
   const [isDecided, setIsDecided] = useState(false);
+  // Where the row last stood still. When the request above it is answered this one moves up
+  // under the finger, and a second tap there must not approve what nobody read.
+  const [settledPosition, setSettledPosition] = useState<number | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledPosition(position), DECISION_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [position]);
+  const isLocked = isDecided || !connected || settledPosition !== position;
+
   const decide = (allow: boolean) => {
     setIsDecided(true);
     onDecide(allow);
   };
 
   return (
-    <SessionRow
-      projectName={item.projectName}
-      sessionName={item.sessionName}
-      note={item.toolName}
-      onOpen={onOpen}
-      actions={item.answerable && (
-        <>
-          <Button size="sm" className={ACTION_CLASS} disabled={isDecided || !connected} onClick={() => decide(true)}>Cho phép</Button>
-          <Button size="sm" variant="outline" className={ACTION_CLASS} disabled={isDecided || !connected} onClick={() => decide(false)}>Từ chối</Button>
-        </>
+    <SessionRow projectName={item.projectName} sessionName={item.sessionName} note={item.toolName} onOpen={onOpen}>
+      {/* Shown whole, with the decision below it: nobody can approve a command without passing its end. */}
+      <pre className="whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-xs [overflow-wrap:anywhere]">{item.detail}</pre>
+      {item.answerable && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" className={ACTION_CLASS} disabled={isLocked} onClick={() => decide(true)}>Cho phép</Button>
+          <Button size="sm" variant="outline" className={ACTION_CLASS} disabled={isLocked} onClick={() => decide(false)}>Từ chối</Button>
+        </div>
       )}
-    >
-      {/* Wrapped, never cut: this is exactly what is being approved. */}
-      <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-xs" tabIndex={0}>{item.detail}</pre>
     </SessionRow>
   );
 }
@@ -186,11 +190,12 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession }: 
             {isEmpty && <p className="py-8 text-center text-sm text-muted-foreground">Chưa có gì cần bạn xem.</p>}
             {board.waiting.length > 0 && (
               <BoardSection title="Chờ bạn" count={board.waiting.length}>
-                {board.waiting.map((item) => (
+                {board.waiting.map((item, position) => (
                   <ApprovalRow
                     // A decision lost with the connection can be made again.
                     key={`${item.requestId}:${connected}`}
                     item={item}
+                    position={position}
                     connected={connected}
                     onDecide={(allow) => resolveApproval(item.requestId, allow)}
                     onOpen={() => onOpenSession(item.sessionId)}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, test, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import type { AssistantBoard, AssistantState } from '@/shared/types';
 
@@ -61,12 +61,19 @@ const show = (state: Partial<AssistantState> = {}, rest: Record<string, unknown>
   const view = render(<AssistantPage isMobile={false} onMenuClick={onMenuClick} onOpenSession={onOpenSession} />);
   return { onOpenSession, onMenuClick, view };
 };
+const board1 = (item: typeof APPROVAL): AssistantBoard => ({ ...EMPTY, waiting: [item] });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const isShown = (text: string | RegExp) => screen.queryByText(text) !== null;
 const isDisabled = (name: string) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;
 const headings = () => screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
 
+/** Decisions are taken only once a request has stayed in its place for a second. */
+const letSettle = () => act(() => void vi.advanceTimersByTime(1000));
+
+afterEach(() => vi.useRealTimers());
+
 beforeEach(() => {
+  vi.useFakeTimers();
   for (const action of Object.values(actions)) {
     action.mockClear();
   }
@@ -97,11 +104,41 @@ test('Cho phép and Từ chối send the decision and disable both buttons', () 
   for (const [name, allow] of [['Cho phép', true], ['Từ chối', false]] as const) {
     actions.resolveApproval.mockClear();
     const { view } = show({ board: FULL });
+    letSettle();
     press(name);
     assert.deepEqual(actions.resolveApproval.mock.calls, [['r1', allow]]);
     assert.ok(isDisabled('Cho phép') && isDisabled('Từ chối'));
     view.unmount();
   }
+});
+
+test('a request that just appeared or moved up cannot be decided by a press meant for another', () => {
+  const second = { ...APPROVAL, requestId: 'r2', sessionId: 's9', sessionName: 'Khác', detail: 'rm -rf build' };
+  const board = (waiting: typeof APPROVAL[]) => ({ ...EMPTY, waiting });
+  const { view } = show({ board: board([APPROVAL, second]) });
+  assert.ok(screen.getAllByRole('button', { name: 'Cho phép' }).every((button) => (button as HTMLButtonElement).disabled));
+  letSettle();
+  assert.ok(screen.getAllByRole('button', { name: 'Cho phép' }).every((button) => !(button as HTMLButtonElement).disabled));
+
+  // The first one was answered, so the second takes its place under the finger.
+  assistant = { ...assistant, state: { ...(assistant.state as AssistantState), board: board([second]) } };
+  view.rerender(<AssistantPage isMobile={false} onMenuClick={vi.fn()} onOpenSession={vi.fn()} />);
+  assert.ok(isDisabled('Cho phép') && isDisabled('Từ chối'));
+  press('Cho phép');
+  assert.equal(actions.resolveApproval.mock.calls.length, 0);
+  letSettle();
+  press('Cho phép');
+  assert.deepEqual(actions.resolveApproval.mock.calls, [['r2', true]]);
+});
+
+test('the decision comes after the whole command, which is never folded into a scroll box', () => {
+  const detail = `${'echo x\n'.repeat(60)}rm -rf build`;
+  show({ board: board1({ ...APPROVAL, detail }) });
+  const command = screen.getByText(/rm -rf build/);
+  assert.equal(command.textContent, detail);
+  assert.doesNotMatch(command.className, /max-h|overflow-(y-)?(auto|scroll|hidden)|line-clamp|truncate/);
+  const allow = screen.getByRole('button', { name: 'Cho phép' });
+  assert.ok(command.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 test('a request that is not answerable offers only Mở', () => {

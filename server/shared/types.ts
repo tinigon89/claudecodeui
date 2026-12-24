@@ -2017,6 +2017,8 @@ export type AssistantPresence = {
   deviceName: string;
   visible: boolean;
   focused: boolean;
+  /** Somebody used this tab a moment ago. A tab left open in front is not being looked at. */
+  attentive: boolean;
   viewingSessionId: string | null;
   audioReady: boolean;
 };

@@ -54,7 +54,7 @@ async function withModule(runTest: (world: {
     assistant.start();
     assistant.handleConnection(socket as never);
     const say = (message: object) => { socket.emit('message', Buffer.from(JSON.stringify(message))); };
-    say({ type: 'presence', deviceId: 'd1', deviceName: 'Máy tính', visible: true, focused: true, viewingSessionId: null, audioReady: true });
+    say({ type: 'presence', deviceId: 'd1', deviceName: 'Máy tính', visible: true, focused: true, attentive: true, viewingSessionId: null, audioReady: true });
     await runTest({
       state: () => states[states.length - 1],
       waitFor: async (condition) => {

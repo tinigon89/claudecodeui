@@ -117,6 +117,7 @@ test('sends presence on open, and again on focus, visibility and session change'
     deviceName: 'Máy tính',
     visible: true,
     focused: true,
+    attentive: true,
     viewingSessionId: null,
     audioReady: false,
   }]);
@@ -136,6 +137,25 @@ test('sends presence on open, and again on focus, visibility and session change'
   assert.equal(presences().at(-1)?.viewingSessionId, 's1');
   assert.equal(presences().length, 5);
   assert.equal(FakeWebSocket.instances.length, 1);
+});
+
+test('a tab nobody touched for a minute says so, until the next touch', () => {
+  vi.useFakeTimers();
+  render(tree('s1'));
+  socket().serverOpens();
+  assert.equal(presences().at(-1)?.attentive, true);
+  act(() => void vi.advanceTimersByTime(50_000));
+  act(() => void fireEvent.pointerMove(document.body));
+  act(() => void vi.advanceTimersByTime(59_000));
+  assert.equal(presences().length, 1);
+  act(() => void vi.advanceTimersByTime(1000));
+  assert.deepEqual([presences().length, presences().at(-1)?.attentive], [2, false]);
+  for (const touch of [fireEvent.keyDown, fireEvent.wheel]) {
+    act(() => void touch(document.body));
+    assert.equal(presences().at(-1)?.attentive, true);
+    act(() => void vi.advanceTimersByTime(60_000));
+    assert.equal(presences().at(-1)?.attentive, false);
+  }
 });
 
 test('reconnects after a drop and registers again', async () => {

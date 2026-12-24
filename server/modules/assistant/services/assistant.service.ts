@@ -28,9 +28,20 @@ const PUSH_DELAY_MS = 100;
 const MAX_SUMMARY_ITEMS = 10;
 const PREVIEW_TEXT = 'Xin chào, mình là trợ lý của bạn.';
 
+/** Runs the command it is given, so the command alone says what happens. */
+const SHELL_TOOL = /^(bash|powershell|shell)$/i;
+/** Neither changes what a shell command does. */
+const HARMLESS_SHELL_FIELDS = new Set(['command', 'description', 'timeout']);
+
 const prefixLines = (prefix: string, text: string) => text.split('\n').map((line) => `${prefix} ${line}`).join('\n');
 
-/** The content being approved, in full: a command, a file change, or the raw input. */
+/** `shown`, then every field of the input it does not cover. */
+function withOtherFields(shown: string, fields: AnyRecord, covered: Set<string>): string {
+  const others = Object.entries(fields).filter(([name]) => !covered.has(name));
+  return others.length === 0 ? shown : `${shown}\n${JSON.stringify(Object.fromEntries(others), null, 2)}`;
+}
+
+/** The content being approved, with nothing left out: a command, a file change, or the raw input. */
 function describeInput(toolName: string, input: unknown): string {
   const fields = (input ?? {}) as AnyRecord;
   if (toolName === 'AskUserQuestion' && Array.isArray(fields.questions)) {
@@ -42,16 +53,20 @@ function describeInput(toolName: string, input: unknown): string {
   if (toolName === 'McpElicitation' && typeof fields.message === 'string') {
     return fields.message;
   }
-  if (typeof fields.command === 'string') {
-    return fields.command;
+  if (SHELL_TOOL.test(toolName) && typeof fields.command === 'string') {
+    return withOtherFields(fields.command, fields, HARMLESS_SHELL_FIELDS);
   }
   if (toolName === 'Write' && typeof fields.file_path === 'string' && typeof fields.content === 'string') {
-    return `${fields.file_path}\n${fields.content}`;
+    return withOtherFields(`${fields.file_path}\n${fields.content}`, fields, new Set(['file_path', 'content']));
   }
   if (toolName === 'Edit' && typeof fields.file_path === 'string'
     && typeof fields.old_string === 'string' && typeof fields.new_string === 'string') {
     const scope = fields.replace_all === true ? ' (mọi chỗ khớp)' : '';
-    return `${fields.file_path}${scope}\n${prefixLines('-', fields.old_string)}\n${prefixLines('+', fields.new_string)}`;
+    return withOtherFields(
+      `${fields.file_path}${scope}\n${prefixLines('-', fields.old_string)}\n${prefixLines('+', fields.new_string)}`,
+      fields,
+      new Set(['file_path', 'old_string', 'new_string', 'replace_all']),
+    );
   }
   return JSON.stringify(input, null, 2) ?? '';
 }
@@ -81,6 +96,7 @@ export function createAssistantService(deps: {
   let lastPushed = '';
   let voices: AssistantVoice[] = [];
 
+  /** Oldest first: a new request goes below the one being read, never in its place. */
   const listWaiting = (): AssistantApprovalItem[] => deps.snapshot().waiting.flatMap((request) => {
     const session = deps.describe(request.sessionId);
     const isPending = deps.listPendingApprovals(request.sessionId).some((entry) => entry.requestId === request.requestId);
@@ -97,7 +113,7 @@ export function createAssistantService(deps: {
       answerable: fits && !TOOLS_NEEDING_AN_ANSWER.has(request.toolName),
       receivedAt: request.receivedAt,
     }];
-  });
+  }).sort((a, b) => a.receivedAt - b.receivedAt);
 
   const readBoard = (): AssistantBoard => {
     const waiting = listWaiting();
@@ -129,6 +145,23 @@ export function createAssistantService(deps: {
     voice: deps.voice.current(),
   });
 
+  const sendState = () => {
+    const state = readState();
+    const serialized = JSON.stringify(state);
+    if (serialized === lastPushed) {
+      return;
+    }
+    lastPushed = serialized;
+    for (const client of clients.values()) {
+      if (client.greeted) client.send({ type: 'state', state });
+    }
+  };
+
+  /** For work nobody awaits: thrown there, an error would end the server and every running session. */
+  const logFailure = (what: string) => (error: unknown) => {
+    console.error(`[Assistant] ${what}`, { error: error instanceof Error ? error.message : String(error) });
+  };
+
   /** Pushes soon rather than now, so a burst of changes is one frame. */
   const pushState = () => {
     if (pushTimer) {
@@ -136,14 +169,10 @@ export function createAssistantService(deps: {
     }
     pushTimer = setTimeout(() => {
       pushTimer = null;
-      const state = readState();
-      const serialized = JSON.stringify(state);
-      if (serialized === lastPushed) {
-        return;
-      }
-      lastPushed = serialized;
-      for (const client of clients.values()) {
-        if (client.greeted) client.send({ type: 'state', state });
+      try {
+        sendState();
+      } catch (error) {
+        logFailure('Could not send the board')(error);
       }
     }, PUSH_DELAY_MS);
     pushTimer.unref?.();
@@ -173,7 +202,11 @@ export function createAssistantService(deps: {
   /** Asked now and then, because the voice server starts and stops on its own time. */
   const refreshVoices = async (): Promise<void> => {
     if (clients.size > 0) {
-      voices = await deps.voice.listVoices();
+      try {
+        voices = await deps.voice.listVoices();
+      } catch (error) {
+        logFailure('Could not list the voices')(error);
+      }
       pushState();
     }
   };
@@ -276,7 +309,7 @@ export function createAssistantService(deps: {
           client.send({ type: 'speak', text: readSummaryText(), voice: deps.voice.current() });
           return;
         case 'set-voice':
-          void deps.voice.select(command.voice).then(pushState);
+          void deps.voice.select(command.voice).then(pushState).catch(logFailure('Could not choose the voice'));
           return;
         case 'preview-voice':
           client.send({ type: 'speak', text: PREVIEW_TEXT, voice: command.voice });

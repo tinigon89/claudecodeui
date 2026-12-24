@@ -26,11 +26,11 @@ function parseCommand(raw: string): AssistantCommand | null {
 
   switch (data?.type) {
     case 'presence': {
-      const { deviceId, deviceName, visible, focused, viewingSessionId, audioReady } = data;
-      const isValid = isId(deviceId) && isName(deviceName) && isFlag(visible) && isFlag(focused) && isFlag(audioReady)
+      const { deviceId, deviceName, visible, focused, attentive, viewingSessionId, audioReady } = data;
+      const isValid = isId(deviceId) && isName(deviceName) && isFlag(visible) && isFlag(focused) && isFlag(attentive) && isFlag(audioReady)
         && (viewingSessionId === null || isId(viewingSessionId));
       return isValid
-        ? { type: 'presence', presence: { deviceId, deviceName, visible, focused, viewingSessionId, audioReady } }
+        ? { type: 'presence', presence: { deviceId, deviceName, visible, focused, attentive, viewingSessionId, audioReady } }
         : null;
     }
     case 'mark-seen':

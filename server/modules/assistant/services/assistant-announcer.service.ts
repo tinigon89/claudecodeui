@@ -66,11 +66,15 @@ export function createAssistantAnnouncer(deps: {
 
   const flush = () => {
     timer = null;
-    const events = pending.filter((event) => deps.isStillNews(event));
-    pending = [];
-    const text = composeAnnouncement(events);
-    if (text) {
-      deps.speak(text);
+    try {
+      const text = composeAnnouncement(pending.filter((event) => deps.isStillNews(event)));
+      pending = [];
+      if (text) {
+        deps.speak(text);
+      }
+    } catch (error) {
+      // Thrown from a timer, this would end the server. The events wait for the next report.
+      console.error('[Assistant] Could not speak a report', { error: error instanceof Error ? error.message : String(error) });
     }
   };
 

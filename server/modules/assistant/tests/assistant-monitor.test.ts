@@ -257,3 +257,24 @@ test('a subscriber that throws does not stop the others from being reported', as
   await monitor.tick();
   assert.deepEqual(finished, ['a', 'b']);
 });
+
+test('a look that fails is logged, never thrown, and what settled during it is still reported', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  let fails = true;
+  const finished: string[] = [];
+  const monitor = createAssistantMonitor({
+    listRunning: async () => [{ sessionId: 'other', startedAt: 1 }],
+    listPendingApprovals: () => [],
+    readRunResult: () => ok(),
+    isStillOpenElsewhere: async () => false,
+    isIgnored: () => { if (fails) throw new Error('database is locked'); return false; },
+    onFinished: ({ sessionId }) => { finished.push(sessionId); },
+    onApprovalRequested: () => {},
+    onChange: () => {},
+  });
+  await monitor.settle('a');
+  assert.equal(log.mock.callCount(), 1);
+  fails = false;
+  await monitor.tick();
+  assert.deepEqual(finished, ['a']);
+});
