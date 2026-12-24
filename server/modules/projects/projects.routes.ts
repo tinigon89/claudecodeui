@@ -1,11 +1,13 @@
-import express from 'express';
+import express, { type Request } from 'express';
 
+import { projectAccess } from '@/modules/members/index.js';
 import { createProject, updateProjectDisplayName } from '@/modules/projects/services/project-management.service.js';
 import { createProjectCloneRouter } from '@/modules/projects/project-clone.routes.js';
 import { createPendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
 import { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
 import { getProjectTaskMaster } from '@/modules/projects/services/projects-has-taskmaster.service.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
+import type { UserRole } from '@/shared/types.js';
 import { getArchivedProjectsWithSessions, getProjectSessionsPage, getProjectsWithSessions } from '@/modules/projects/services/projects-with-sessions-fetch.service.js';
 import { deleteOrArchiveProject, restoreArchivedProject } from '@/modules/projects/services/project-delete.service.js';
 import { applyLegacyStarredProjectIds, toggleProjectStar } from '@/modules/projects/services/project-star.service.js';
@@ -18,6 +20,12 @@ import { applyLegacyStarredProjectIds, toggleProjectStar } from '@/modules/proje
 const PENDING_CLONE_REQUEST_TTL_MS = 60_000;
 
 const router = express.Router();
+
+// Both project listings are narrowed to a member's shared projects.
+function readVisibleProjects<T extends { fullPath: string }>(req: Request, projects: T[]): T[] {
+  const { user } = req as Request & { user?: { id?: number; role?: UserRole } };
+  return projectAccess.filterByProjectPath(user, projects, (project) => project.fullPath);
+}
 
 function readQueryStringValue(value: unknown): string {
   if (typeof value === 'string') {
@@ -71,15 +79,15 @@ router.get(
       sessionsLimit,
       sessionsOffset,
     });
-    res.json(projects);
+    res.json(readVisibleProjects(req, projects));
   }),
 );
 
 router.get(
   '/archived',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const projects = await getArchivedProjectsWithSessions();
-    res.json(createApiSuccessResponse({ projects }));
+    res.json(createApiSuccessResponse({ projects: readVisibleProjects(req, projects) }));
   }),
 );
 

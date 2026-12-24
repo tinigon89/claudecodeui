@@ -39,3 +39,6 @@ export { readClaudeCliSessionStatus } from './services/claude-cli-liveness.servi
 // readClaudeTurnEnding: used by the assistant module to tell a terminal session
 // that answered from one that failed or was interrupted.
 export { readClaudeTurnEnding } from './services/claude-turn-ending.service.js';
+
+// providerRoutes: used by the server entrypoint to mount the providers API.
+export { default as providerRoutes } from './provider.routes.js';

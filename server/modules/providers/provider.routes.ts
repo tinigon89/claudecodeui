@@ -1,5 +1,8 @@
 import express, { type Request, type Response } from 'express';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import { projectAccess } from '@/modules/members/index.js';
+import type { UserRole } from '@/shared/types.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -19,11 +22,32 @@ import type {
   McpTransport,
   ProviderSkillCreateFile,
   ProviderSkillCreateInput,
+  SessionVisibilityFilter,
   UpsertProviderMcpServerInput,
 } from '@/shared/index.js';
 import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
 
 const router = express.Router();
+
+// Listings are narrowed to a member's shared projects; admins get `undefined`,
+// so their queries are left as they were.
+function readSessionFilter(req: Request): SessionVisibilityFilter | undefined {
+  const { user } = req as Request & { user?: { id?: number; role?: UserRole } };
+  if (!projectAccess.isMember(user)) {
+    return undefined;
+  }
+  return (rows) => projectAccess.filterByProjectPath(user, rows, (row) => row.project_path);
+}
+
+// For rows that carry only a session id: the session's own row names its project.
+function readVisibleSessions<T extends { sessionId: string }>(req: Request, sessions: T[]): T[] {
+  const { user } = req as Request & { user?: { id?: number; role?: UserRole } };
+  return projectAccess.filterByProjectPath(
+    user,
+    sessions,
+    (session) => sessionsDb.getSessionById(session.sessionId)?.project_path,
+  );
+}
 
 function readPinUserId(req: Request): number {
   const userId = Number((req as Request & { user?: { id?: unknown } }).user?.id);
@@ -988,9 +1012,9 @@ router.post(
 
 router.get(
   '/sessions/running',
-  asyncHandler(async (_req: Request, res: Response) => {
+  asyncHandler(async (req: Request, res: Response) => {
     const sessions = await sessionsService.listRunningSessions();
-    res.json(createApiSuccessResponse({ sessions }));
+    res.json(createApiSuccessResponse({ sessions: readVisibleSessions(req, sessions) }));
   }),
 );
 
@@ -999,23 +1023,24 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const limit = parseBoundedIntegerQuery(req.query.limit, 'limit', 40, 1, 100);
     const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
-    const page = sessionsService.listRecentSessions(limit, offset);
+    const page = sessionsService.listRecentSessions(limit, offset, readSessionFilter(req));
     res.json(createApiSuccessResponse(page));
   }),
 );
 
 router.get(
   '/sessions/archived',
-  asyncHandler(async (_req: Request, res: Response) => {
+  asyncHandler(async (req: Request, res: Response) => {
     const sessions = sessionsService.listArchivedSessions();
-    res.json(createApiSuccessResponse({ sessions }));
+    res.json(createApiSuccessResponse({ sessions: readVisibleSessions(req, sessions) }));
   }),
 );
 
 router.get(
   '/sessions/pinned',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse({ sessions: sessionsService.listPinnedSessions(readPinUserId(req)) }));
+    const sessions = sessionsService.listPinnedSessions(readPinUserId(req));
+    res.json(createApiSuccessResponse({ sessions: readVisibleSessions(req, sessions) }));
   }),
 );
 
@@ -1029,7 +1054,7 @@ router.put(
       throw new AppError('isPinned must be a boolean.', { code: 'INVALID_SESSION_PIN', statusCode: 400 });
     }
     const sessions = sessionsService.setSessionPinned(userId, sessionId, isPinned);
-    res.json(createApiSuccessResponse({ sessions }));
+    res.json(createApiSuccessResponse({ sessions: readVisibleSessions(req, sessions) }));
   }),
 );
 
@@ -1192,6 +1217,7 @@ router.get('/search/sessions', asyncHandler(async (req: Request, res: Response) 
       query,
       limit,
       signal: abortController.signal,
+      filterSessions: readSessionFilter(req),
       onTitleResults: (titleResults) => {
         if (!closed) {
           res.write(`event: title-results\ndata: ${JSON.stringify({ titleResults })}\n\n`);

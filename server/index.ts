@@ -34,7 +34,7 @@ import { settingsRoutes } from './modules/settings/index.js';
 import { createSystemModule, keepAwakeService } from './modules/system/index.js';
 import { createAgentModule } from './modules/agent/index.js';
 import { createAssistantModule } from './modules/assistant/index.js';
-import projectModuleRoutes from './modules/projects/projects.routes.js';
+import { projectModuleRoutes } from './modules/projects/index.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
 import { userRoutes } from './modules/user/index.js';
 import {
@@ -43,7 +43,7 @@ import {
     startEnabledPluginServers,
     stopAllPlugins,
 } from './modules/plugins/index.js';
-import providerRoutes from './modules/providers/provider.routes.js';
+import { providerRoutes } from './modules/providers/index.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import {
     closeScheduledMessageDispatcher,

@@ -2062,3 +2062,12 @@ export type AssistantFrame =
   | { type: 'state'; state: AssistantState }
   | { type: 'speak'; text: string; voice: string | null };
 // ---------------------------
+
+//----------------- MEMBER VISIBILITY ------------
+/**
+ * Narrows session rows to the ones the caller may see. Provider routes build it
+ * for member accounts and hand it to the services that page or cap their
+ * results, so it applies before the limit and hidden rows never use it up.
+ * Leave it out for admins.
+ */
+export type SessionVisibilityFilter = <T extends { project_path: string | null }>(rows: T[]) => T[];

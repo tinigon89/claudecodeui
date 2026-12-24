@@ -15,6 +15,7 @@ import type {
   FetchHistoryResult,
   LLMProvider,
   NormalizedMessage,
+  SessionVisibilityFilter,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
 import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
@@ -357,8 +358,21 @@ export const sessionsService = {
   /**
    * Returns the active conversation feed in true global activity order.
    */
-  listRecentSessions(limit: number, offset: number): RecentSessionsPage {
-    const page = sessionsDb.getRecentSessionsPage(limit, offset);
+  listRecentSessions(
+    limit: number,
+    offset: number,
+    filterSessions?: SessionVisibilityFilter,
+  ): RecentSessionsPage {
+    let page: ReturnType<typeof sessionsDb.getRecentSessionsPage>;
+    if (filterSessions) {
+      // Filtered before paging: the client asks for the next page at the number
+      // of rows it holds, so thinning a finished page would skip or repeat rows.
+      // A negative limit reads every row.
+      const visible = filterSessions(sessionsDb.getRecentSessionsPage(-1, 0).sessions);
+      page = { sessions: visible.slice(offset, offset + limit), total: visible.length };
+    } else {
+      page = sessionsDb.getRecentSessionsPage(limit, offset);
+    }
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
