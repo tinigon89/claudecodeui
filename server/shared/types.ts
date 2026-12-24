@@ -57,6 +57,8 @@ export type AuthenticatedWebSocketUser = {
   id?: string | number;
   userId?: string | number;
   username?: string;
+  /** Read from the database at upgrade time; `member` must be limited to shared projects. */
+  role?: UserRole;
   [key: string]: unknown;
 };
 

@@ -103,12 +103,15 @@ export const userDb = {
       .get(userId) as UserPublicRow | undefined;
   },
 
-  /** Returns the first active user. Used for single-user mode lookups. */
+  /**
+   * Returns the first active admin, never a member. Platform-mode auth and the
+   * agent API act as this user, so it must be the owner.
+   */
   getFirstUser(): UserPublicRow | undefined {
     const db = getConnection();
     return db
       .prepare(
-        'SELECT id, username, created_at, last_login, role FROM users WHERE is_active = 1 LIMIT 1'
+        'SELECT id, username, created_at, last_login, role FROM users WHERE is_active = 1 AND role = \'admin\' ORDER BY id LIMIT 1'
       )
       .get() as UserPublicRow | undefined;
   },

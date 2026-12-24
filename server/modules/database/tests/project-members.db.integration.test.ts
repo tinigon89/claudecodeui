@@ -77,6 +77,15 @@ test('members are listed separately from admins', { concurrency: false }, async 
   });
 });
 
+test('the first user is the admin even when a member was created earlier', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    createUser('guest', 'member');
+    const adminId = createUser('owner');
+
+    assert.equal(userDb.getFirstUser()?.id, adminId);
+  });
+});
+
 test('member mutations never touch an admin row', { concurrency: false }, async () => {
   await withIsolatedDatabase(() => {
     const adminId = createUser('owner');
