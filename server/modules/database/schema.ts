@@ -96,6 +96,26 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 `;
 
+/** Migrations create the assistant board's finished sessions and playback devices. */
+export const ASSISTANT_TABLES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS assistant_finished_sessions (
+    -- One row per session: a session that finishes again replaces its result.
+    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    -- completed | failed
+    outcome TEXT NOT NULL,
+    summary TEXT,
+    finished_at INTEGER NOT NULL,
+    -- NULL until the user opens the session or clears the board.
+    seen_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS assistant_devices (
+    device_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    selected INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+`;
+
 export const SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS scheduled_messages (
     id TEXT PRIMARY KEY,

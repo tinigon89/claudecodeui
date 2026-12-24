@@ -1941,3 +1941,58 @@ export type CliApplication = {
 export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
 };
+
+//----------------- ASSISTANT BOARD ------------
+/**
+ * How a session's latest turn ended, as the assistant board reports it.
+ * `failed` also covers a turn that ended cleanly but whose reply says the work
+ * is unfinished or asks the user something.
+ */
+export type AssistantOutcome = 'completed' | 'failed';
+
+/** Names that identify a session to the user, on the board and when spoken. */
+export type AssistantSessionRef = { sessionId: string; projectName: string; sessionName: string };
+
+/** A session that is working now. `background`: its turn is over but work it started is not. */
+export type AssistantRunningItem = AssistantSessionRef & { startedAt: number; background: boolean };
+
+/** One approval request waiting for the user, with the exact content being approved in `detail`. */
+export type AssistantApprovalItem = AssistantSessionRef & {
+  requestId: string;
+  toolName: string;
+  detail: string;
+  /** False when it needs an answer, or is too long to show in full: the board only opens the session. */
+  answerable: boolean;
+  receivedAt: number;
+};
+
+/** A finished session the user has not seen. `summary` is null until, or unless, one could be made. */
+export type AssistantFinishedItem = AssistantSessionRef & {
+  outcome: AssistantOutcome;
+  summary: string | null;
+  finishedAt: number;
+};
+
+/** The four groups of the assistant board. */
+export type AssistantBoard = {
+  waiting: AssistantApprovalItem[];
+  running: AssistantRunningItem[];
+  finished: AssistantFinishedItem[];
+  failed: AssistantFinishedItem[];
+};
+
+/**
+ * A browser that registered for spoken reports. `connected` and `audioReady`
+ * describe its open tabs; the browser blocks sound until one was touched.
+ */
+export type AssistantDevice = {
+  deviceId: string;
+  name: string;
+  selected: boolean;
+  connected: boolean;
+  audioReady: boolean;
+};
+
+/** Everything `/assistant-ws` pushes to a client, always sent whole. */
+export type AssistantState = { board: AssistantBoard; devices: AssistantDevice[]; voiceEnabled: boolean };
+// ---------------------------
