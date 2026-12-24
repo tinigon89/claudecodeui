@@ -13,8 +13,8 @@ import * as useVoiceInputModule from '@/modules/chat/hooks/useVoiceInput';
 
 /**
  * Where the composer draws the send menu: in place of the send button while a
- * turn is written or only background work runs, never while idle. Stop in the
- * menu is the existing abort.
+ * turn is written, never while idle or while only background work runs. Stop
+ * in the menu is the existing abort.
  *
  * Every prop below is a stub of the composer's current interface; only
  * `isLoading`, `activity`, `input`/`hasInput` and `onAbortSession` matter here.
@@ -208,16 +208,11 @@ test('turn running, cannot be interrupted: the menu Stop row is disabled', () =>
   assert.equal(onAbortSession.mock.calls.length, 0, 'a disabled Stop row does nothing');
 });
 
-test('while only background work runs the send button is the menu, ending in Send anyway', () => {
+test('while only background work runs the send button is the plain one', () => {
   render(<UiPreferencesProvider><ChatComposer {...props({ activity: BACKGROUND })} /></UiPreferencesProvider>);
 
-  const trigger = screen.queryByRole('button', { name: 'Send options' });
-  assert.ok(trigger !== null, 'the menu replaces the send button');
-  fireEvent.click(trigger);
-
-  const labels = Array.from(screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^="menuitem"]'))
-    .map((row) => row.textContent ?? '');
-  assert.ok(labels.at(-1)?.startsWith('Send anyway'), `Send anyway is last, got: ${labels.join(' | ')}`);
+  assert.ok(!hasMenuTrigger(), 'the message runs beside the work, so there is nothing to choose');
+  assert.equal((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled, false);
 });
 
 test('turn running, input present: the menu offers Queue, Side question, Stop in that order', () => {
@@ -249,20 +244,6 @@ test('the side-question shortcut hint shows for a fine pointer with hover, not b
   assert.ok(!hint.className.includes('sm:inline-block'), `expected no width-based gate, got: ${hint.className}`);
 });
 
-test('background work, input present: the menu offers Queue, Side question, Send anyway in that order', () => {
-  render(<UiPreferencesProvider><ChatComposer {...props({ activity: BACKGROUND, supportsSideQuestions: true })} /></UiPreferencesProvider>);
-
-  const trigger = screen.getByRole('button', { name: 'Send options' });
-  fireEvent.click(trigger);
-
-  const labels = Array.from(screen.getByRole('menu').querySelectorAll<HTMLElement>('[role^="menuitem"]'))
-    .map((row) => row.textContent ?? '');
-  assert.equal(labels.length, 3, `Queue, Side question, Send anyway, got: ${labels.join(' | ')}`);
-  assert.ok(labels[0]?.startsWith('Queue'), `first row is Queue, got: ${labels.join(' | ')}`);
-  assert.ok(labels[1]?.startsWith('Side question'), `second row is Side question, got: ${labels.join(' | ')}`);
-  assert.ok(labels[2]?.startsWith('Send anyway'), `third row is Send anyway, got: ${labels.join(' | ')}`);
-});
-
 // The capability gate has to travel: every component defaults
 // `supportsSideQuestions` to false, so a composer that never hands the flag on
 // would silently drop side questions for every provider. These pin that
@@ -274,7 +255,6 @@ const menuLabels = () => Array.from(screen.getByRole('menu').querySelectorAll<HT
 
 for (const [state, overrides] of [
   ['while a turn is written', { isLoading: true }],
-  ['while only background work runs', { activity: BACKGROUND }],
 ] as const) {
   test(`${state}, supportsSideQuestions true reaches the menu as a side-question row`, () => {
     render(<UiPreferencesProvider><ChatComposer {...props({ ...overrides, supportsSideQuestions: true })} /></UiPreferencesProvider>);
@@ -304,5 +284,5 @@ test('supportsSideQuestions false leaves the side-question button out of the bac
   const names = Array.from(screen.getByRole('dialog').querySelectorAll('button'))
     .map((button) => button.textContent?.trim() ?? '')
     .filter((name) => name !== '');
-  assert.deepEqual(names, ['Cancel', 'Queue', 'Send anyway']);
+  assert.deepEqual(names, ['Cancel', 'Send anyway']);
 });

@@ -306,9 +306,8 @@
       "count_many": "{{count}} tareas",
       "prompt": {
         "title": "Esta sesión aún tiene trabajo en segundo plano",
-        "description": "Un mensaje nuevo inicia un turno nuevo y detiene ese trabajo; lo que aún no haya informado se pierde. Pon el mensaje en cola para enviarlo cuando termine.",
+        "description": "Al reemplazar este mensaje la conversación retrocede y ese trabajo se detiene; lo que aún no haya informado se pierde.",
         "cancel": "Cancelar",
-        "queue": "Encolar",
         "sendAnyway": "Enviar igualmente"
       }
     },

@@ -9,18 +9,15 @@ import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
 /**
  * The send menu's Steer row: while a turn is written, a provider that can take
  * a message into the running turn gets a row for it right under Queue. It is
- * gated by the capability like the side-question row, and only a turn being
- * written has anything to steer — background-only work does not.
+ * gated by the capability like the side-question row.
  */
 
 const renderMenu = (
-  state: 'responding' | 'background',
   { supportsSteering = true, hasInput = true, steerByDefault = false }: { supportsSteering?: boolean; hasInput?: boolean; steerByDefault?: boolean } = {},
 ) => {
   const onSelect = vi.fn<(choice: string) => void>();
   render(
     <ComposerSendMenu
-      state={state}
       hasInput={hasInput}
       supportsSideQuestions
       supportsSteering={supportsSteering}
@@ -37,7 +34,7 @@ const open = () => {
 };
 
 const labels = (menu: HTMLElement) => Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'))
-  .map((row) => (row.textContent ?? '').replace(/(Queue|Steer|Side question|Stop|Send anyway).*/s, '$1'));
+  .map((row) => (row.textContent ?? '').replace(/(Queue|Steer|Side question|Stop).*/s, '$1'));
 
 const row = (menu: HTMLElement, label: string) => {
   const found = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'))
@@ -51,7 +48,7 @@ afterEach(() => {
 });
 
 test('while a turn is written, Steer sits right under Queue and reports its choice', () => {
-  const { onSelect } = renderMenu('responding');
+  const { onSelect } = renderMenu();
   const menu = open();
 
   assert.deepEqual(labels(menu), ['Queue', 'Steer', 'Side question', 'Stop']);
@@ -62,19 +59,13 @@ test('while a turn is written, Steer sits right under Queue and reports its choi
 });
 
 test('a provider that cannot steer gets no Steer row', () => {
-  renderMenu('responding', { supportsSteering: false });
+  renderMenu({ supportsSteering: false });
 
   assert.deepEqual(labels(open()), ['Queue', 'Side question', 'Stop']);
 });
 
-test('background-only work has no turn to steer, so the row is left out', () => {
-  renderMenu('background');
-
-  assert.deepEqual(labels(open()), ['Queue', 'Side question', 'Send anyway']);
-});
-
 test('without input, Steer is disabled like Queue', () => {
-  const { onSelect } = renderMenu('responding', { hasInput: false });
+  const { onSelect } = renderMenu({ hasInput: false });
   const menu = open();
 
   const steer = row(menu, 'Steer') as HTMLButtonElement;
@@ -88,7 +79,7 @@ test('without input, Steer is disabled like Queue', () => {
 const keyHint = (rowElement: HTMLElement) => rowElement.querySelector('kbd')?.textContent ?? null;
 
 test('with "Enter steers" on, the Enter hint moves from Queue to Steer', () => {
-  renderMenu('responding', { steerByDefault: true });
+  renderMenu({ steerByDefault: true });
   const menu = open();
 
   assert.equal(keyHint(row(menu, 'Steer')), '↵');
@@ -96,7 +87,7 @@ test('with "Enter steers" on, the Enter hint moves from Queue to Steer', () => {
 });
 
 test('with "Enter steers" off, Enter stays on Queue and Steer has no hint', () => {
-  renderMenu('responding');
+  renderMenu();
   const menu = open();
 
   assert.equal(keyHint(row(menu, 'Queue')), '↵');
@@ -104,7 +95,7 @@ test('with "Enter steers" off, Enter stays on Queue and Steer has no hint', () =
 });
 
 test('with "Enter steers" on but no steering support, Enter stays on Queue', () => {
-  renderMenu('responding', { steerByDefault: true, supportsSteering: false });
+  renderMenu({ steerByDefault: true, supportsSteering: false });
   const menu = open();
 
   assert.equal(keyHint(row(menu, 'Queue')), '↵');

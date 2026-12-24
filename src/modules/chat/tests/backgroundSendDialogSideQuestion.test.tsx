@@ -5,9 +5,9 @@ import '@/modules/i18n';
 import BackgroundSendDialog from '@/modules/chat/composer/BackgroundSendDialog';
 
 /**
- * Asked before sending over background work, the user can also ask the
- * question on the side instead: a side question answers it beside the session
- * without queueing it or stopping the work. Only a provider that can answer
+ * Asked before replacing a sent message over background work, the user can
+ * also ask on the side instead: a side question is answered beside the session
+ * without stopping the work. Only a provider that can answer
  * side questions gets that button; the default is false until the capability
  * matrix has loaded.
  */
@@ -17,7 +17,7 @@ const PROMPT = { work: ['Workflow frontend-architecture-audit', 'Agent Survey th
 const buttonNames = () => within(screen.getByRole('dialog'))
   .getAllByRole('button')
   .map((button) => button.textContent?.trim() ?? '')
-  .filter((name) => ['Cancel', 'Queue', 'Side question', 'Send anyway'].includes(name));
+  .filter((name) => ['Cancel', 'Side question', 'Send anyway'].includes(name));
 
 // Unfiltered, so a side-question button under any label still shows up.
 const allButtonNames = () => within(screen.getByRole('dialog'))
@@ -36,10 +36,10 @@ describe('the side-question choice in the background-work send dialog', () => {
     expect(onResolve.mock.calls.map((args) => args.map((arg) => (typeof arg === 'string' ? arg : typeof arg)))).toEqual([['sideQuestion']]);
   });
 
-  it('sits between Queue and Send anyway, so the destructive choice stays last', () => {
+  it('sits before Send anyway, so the destructive choice stays last', () => {
     render(<BackgroundSendDialog prompt={PROMPT} supportsSideQuestions onResolve={() => {}} />);
 
-    expect(buttonNames()).toEqual(['Cancel', 'Queue', 'Side question', 'Send anyway']);
+    expect(buttonNames()).toEqual(['Cancel', 'Side question', 'Send anyway']);
   });
 });
 
@@ -48,13 +48,13 @@ describe('the background-work send dialog without side-question support', () => 
     render(<BackgroundSendDialog prompt={PROMPT} supportsSideQuestions={false} onResolve={() => {}} />);
 
     expect(screen.queryByRole('button', { name: 'Side question' })).toBeNull();
-    expect(allButtonNames()).toEqual(['Cancel', 'Queue', 'Send anyway']);
+    expect(allButtonNames()).toEqual(['Cancel', 'Send anyway']);
   });
 
   it('has no side-question button before the capability matrix has loaded', () => {
     render(<BackgroundSendDialog prompt={PROMPT} onResolve={() => {}} />);
 
     expect(screen.queryByRole('button', { name: 'Side question' })).toBeNull();
-    expect(allButtonNames()).toEqual(['Cancel', 'Queue', 'Send anyway']);
+    expect(allButtonNames()).toEqual(['Cancel', 'Send anyway']);
   });
 });

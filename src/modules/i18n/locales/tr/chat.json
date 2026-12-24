@@ -273,8 +273,7 @@
     "trigger": "Gönderme seçenekleri",
     "queue": {
       "label": "Sıraya al",
-      "descriptionResponding": "Bu yanıt bitince gönder",
-      "descriptionBackground": "Arka plan işi bitince gönder"
+      "descriptionResponding": "Bu yanıt bitince gönder"
     },
     "steer": {
       "label": "Yönlendir",
@@ -287,10 +286,6 @@
     "stop": {
       "label": "Durdur",
       "description": "Yazılmakta olan yanıtı bitir"
-    },
-    "sendAnyway": {
-      "label": "Yine de gönder",
-      "description": "Şimdi gönder; arka plan işini durdurur"
     }
   },
   "shell": {
@@ -351,9 +346,8 @@
       "count": "{{count}} görev",
       "prompt": {
         "title": "Bu oturumda hâlâ arka planda çalışan iş var",
-        "description": "Yeni bir mesaj yeni bir tur başlatır ve o işi durdurur; henüz bildirmediği her şey kaybolur. Mesajı sıraya alırsanız iş bitince gönderilir.",
+        "description": "Bu mesajı değiştirmek konuşmayı geri sarar ve o işi durdurur; henüz bildirmediği her şey kaybolur.",
         "cancel": "İptal",
-        "queue": "Sıraya al",
         "sendAnyway": "Yine de gönder",
         "sideQuestion": "Ara soru"
       }

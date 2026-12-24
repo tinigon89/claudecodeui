@@ -22,10 +22,9 @@ describe('the background-work send dialog', () => {
     render(<BackgroundSendDialog prompt={PROMPT} onResolve={onResolve} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Queue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
 
-    expect(onResolve.mock.calls).toEqual([['cancel'], ['queue'], ['send']]);
+    expect(onResolve.mock.calls).toEqual([['cancel'], ['send']]);
   });
 
   it('cancels on Escape and on a click outside', () => {

@@ -282,9 +282,8 @@
       "count": "작업 {{count}}개",
       "prompt": {
         "title": "이 세션에 실행 중인 백그라운드 작업이 있습니다",
-        "description": "새 메시지를 보내면 새 응답이 시작되면서 백그라운드 작업이 중지됩니다. 아직 보고되지 않은 결과는 사라집니다. 작업이 끝난 뒤 보내려면 전송을 예약하세요.",
+        "description": "이 메시지를 바꾸면 대화가 되돌아가면서 백그라운드 작업이 중지됩니다. 아직 보고되지 않은 결과는 사라집니다.",
         "cancel": "취소",
-        "queue": "예약 전송",
         "sendAnyway": "지금 전송",
         "sideQuestion": "별도 질문"
       }
@@ -418,8 +417,7 @@
     "trigger": "전송 옵션",
     "queue": {
       "label": "예약 전송",
-      "descriptionResponding": "현재 응답이 끝나면 전송",
-      "descriptionBackground": "백그라운드 작업이 끝나면 전송"
+      "descriptionResponding": "현재 응답이 끝나면 전송"
     },
     "steer": {
       "label": "진행 중인 응답에 전달",
@@ -432,10 +430,6 @@
     "stop": {
       "label": "중지",
       "description": "작성 중인 응답을 중지합니다"
-    },
-    "sendAnyway": {
-      "label": "지금 전송",
-      "description": "지금 전송하면 백그라운드 작업이 중지됩니다"
     }
   },
   "misc": {

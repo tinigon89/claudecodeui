@@ -292,8 +292,7 @@
     "trigger": "Send options",
     "queue": {
       "label": "Queue",
-      "descriptionResponding": "Send when this turn ends",
-      "descriptionBackground": "Send when the background work ends"
+      "descriptionResponding": "Send when this turn ends"
     },
     "steer": {
       "label": "Steer",
@@ -306,10 +305,6 @@
     "stop": {
       "label": "Stop",
       "description": "End the response being written"
-    },
-    "sendAnyway": {
-      "label": "Send anyway",
-      "description": "Send now; this stops the background work"
     }
   },
   "shell": {
@@ -370,9 +365,8 @@
       "count": "{{count}} tasks",
       "prompt": {
         "title": "This session still has background work running",
-        "description": "A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.",
+        "description": "Replacing this message rewinds the conversation, which stops that work; anything it has not reported yet is lost.",
         "cancel": "Cancel",
-        "queue": "Queue",
         "sendAnyway": "Send anyway",
         "sideQuestion": "Side question"
       }

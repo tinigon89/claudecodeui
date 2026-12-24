@@ -157,6 +157,7 @@ test('a new chat is still cleaned up once it has its session id', async () => {
 
 test('a side question asked for the sending chat after a chat switch leaves the open chat alone', async () => {
   const { view, chatSends } = renderComposer(SESSION_A, backgroundInA);
+  await act(async () => { view.result.current.beginEditMessage({ type: 'user', content: 'old a', timestamp: 1, transcriptAnchorId: 'anchor-a' }); });
   await act(async () => {
     view.result.current.setInput('from a');
     view.result.current.setAttachedFiles([new File(['a'], 'a.txt')]);
@@ -266,6 +267,7 @@ test('a send finishing after a chat switch keeps text edited meanwhile in the ch
 
 test('a side question finishing after a chat switch keeps text edited meanwhile in the chat it came from', async () => {
   const { view } = renderComposer(SESSION_A, backgroundInA);
+  await act(async () => { view.result.current.beginEditMessage({ type: 'user', content: 'old a', timestamp: 1, transcriptAnchorId: 'anchor-a' }); });
   await act(async () => {
     view.result.current.setInput('from a');
     view.result.current.setAttachedFiles([new File(['a'], 'a.txt')]);

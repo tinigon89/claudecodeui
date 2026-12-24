@@ -887,8 +887,8 @@ export type PendingSteer = {
  */
 export type SteerOutcome = 'accepted' | 'refused' | 'delivered';
 
-/** The answer to the prompt shown when sending over a session's background work: send now (stopping that work), queue the message until the work finishes, ask a side question instead, or do nothing. */
-export type BackgroundSendChoice = 'send' | 'queue' | 'sideQuestion' | 'cancel';
+/** The answer to the prompt shown when replacing a sent message over a session's background work: replace the message now (stopping that work), ask a side question instead, or do nothing. */
+export type BackgroundSendChoice = 'send' | 'sideQuestion' | 'cancel';
 
 /** An open background-work send prompt, listing the session's own background tasks as display strings. */
 export type BackgroundSendPrompt = {

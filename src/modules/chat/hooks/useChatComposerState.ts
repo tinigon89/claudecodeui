@@ -130,11 +130,6 @@ type SubmitOptions = {
    */
   skipCommandInterception?: boolean;
   /**
-   * The send menu already answered the background-work question before
-   * `submitMessage` runs, so the dialog that would ask it again never opens.
-   */
-  presetBackgroundChoice?: 'queue' | 'send';
-  /**
    * The send menu's Steer row: while a turn runs, send the message into it
    * (read at the agent's next tool call) instead of queueing it for after.
    * Falls through to the ordinary send when no turn is running any more.
@@ -860,7 +855,7 @@ export function useChatComposerState({
     processingSessionsRef.current = processingSessions;
   }, [processingSessions]);
 
-  // Sending over background work asks first. The dialog is rendered by the
+  // Replacing a sent message over background work asks first. The dialog is rendered by the
   // composer; the submit awaits the user's choice through this resolver.
   const [backgroundSendPrompt, setBackgroundSendPrompt] = useState<BackgroundSendPrompt | null>(null);
   const backgroundSendResolverRef = useRef<((choice: BackgroundSendChoice) => void) | null>(null);
@@ -963,8 +958,7 @@ export function useChatComposerState({
   );
 
   // Persist a message to send "when this finishes" and show it as the queued
-  // card. Used while a turn is in flight and when the user chooses to queue
-  // behind background work. Attachments must already be uploaded.
+  // card. Used while a turn is in flight. Attachments must already be uploaded.
   //
   // A session has one queued turn. A message queued while another is still
   // waiting is added after it rather than replacing it, so a burst of
@@ -1456,36 +1450,20 @@ export function useChatComposerState({
         });
       }
 
-      // A new turn replaces the CLI process a session's background work runs
-      // under: the agents, workflows and commands it still has going are
-      // stopped, or finish where nothing is listening. Sending is the user's
-      // call, but not one to make for them — and queueing behind the work,
-      // which the server holds until it finishes, is the safe alternative.
+      // A new message runs beside a session's background work. Replacing one
+      // already sent rewinds the conversation instead, which takes a new CLI
+      // process: the agents, workflows and commands still going are stopped.
+      // That is the user's call, so ask.
       const backgroundActivity = processingSessionsRef.current?.get(targetSessionId);
-      if (backgroundActivity?.background) {
+      if (backgroundActivity?.background && editingAnchorId) {
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
-        const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
+        const choice = await askBeforeSendingOverBackgroundWork(work);
         if (choice === 'cancel') {
           return;
         }
         if (choice === 'sideQuestion') {
           askSideQuestionAndClear(targetSessionId, currentInput, submittedScope);
-          return;
-        }
-        if (choice === 'queue') {
-          if (queuedSubmission) {
-            queuedDraftSessionRef.current = sessionKey;
-            setQueuedDraft(queuedSubmission);
-            return;
-          }
-          // Attachments were uploaded above; queue the same descriptors.
-          await queueMessage({
-            content: currentInput,
-            attachments: currentAttachments,
-            uploadedAttachments,
-            options: sendOptions,
-          }, targetSessionId, { submittedScope, submittedRevision });
           return;
         }
       }
@@ -1625,12 +1603,11 @@ export function useChatComposerState({
   );
 
   // The send menu's entry point: side question never becomes a turn, so it never goes
-  // through `submitMessage`; Queue and Send anyway answer the background-work
-  // question the menu already asked, so the dialog never opens for them; Steer
-  // goes through the submit like Queue does (same upload and validation) and
-  // only diverges once the message is ready to leave the composer.
+  // through `submitMessage`; Steer goes through the submit like Queue does (same
+  // upload and validation) and only diverges once the message is ready to
+  // leave the composer.
   const handleSendMenuChoice = useCallback(
-    async (choice: 'queue' | 'steer' | 'sideQuestion' | 'send'): Promise<void> => {
+    async (choice: 'queue' | 'steer' | 'sideQuestion'): Promise<void> => {
       if (choice === 'sideQuestion') {
         askSideQuestionAndClear(sessionKey, inputValueRef.current);
         return;
@@ -1639,8 +1616,8 @@ export function useChatComposerState({
         await handleSubmit(createFakeSubmitEvent(), undefined, { steerIntoTurn: true });
         return;
       }
-      // Queue and Send anyway never steer, whatever `steerByDefault` says.
-      await handleSubmit(createFakeSubmitEvent(), undefined, { presetBackgroundChoice: choice, steerIntoTurn: false });
+      // Queue never steers, whatever `steerByDefault` says.
+      await handleSubmit(createFakeSubmitEvent(), undefined, { steerIntoTurn: false });
     },
     [askSideQuestionAndClear, handleSubmit, sessionKey],
   );

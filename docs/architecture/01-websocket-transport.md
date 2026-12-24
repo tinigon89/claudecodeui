@@ -185,7 +185,7 @@ throws is answered with `INTERNAL_ERROR`.**
 
 | `type` | Payload | What the server does |
 | --- | --- | --- |
-| `chat.send` | `sessionId`, `content`, `options` | Resolves the session row, registers the run, dispatches to the provider runtime (`:146-158`). On a session whose previous turn left background work running, the new turn's CLI process supersedes the one that work runs under, so the work is stopped or finishes unheard; the composer asks the user before sending such a turn |
+| `chat.send` | `sessionId`, `content`, `options` | Resolves the session row, registers the run, dispatches to the provider runtime (`:146-158`). On a session whose previous turn left background work running, Claude runs the new turn on the process that work runs under, so the work goes on. An edited message (`chat.edit-send`) needs a new process, which stops the work; the composer asks the user before sending one |
 | `chat.edit-send` | as above plus `anchorId` | Announces `history_truncated`, rewinds or resumes the provider transcript at the anchor, then dispatches (`:314-408`) |
 | `chat.steer` | `sessionId`, `messageId` (a UUID), `content`, `options?` | Delivers the message into the session's running turn instead of starting one: the provider writes it to the CLI's still-open stdin with priority `next`, the model reads it at its next tool-call boundary, and the provider echoes it on the run's stream at that moment (so every tab sees where it was read). The sender gets `chat_steer_accepted` once the provider has taken it. A turn that ends before reading it is held open for the follow-up turn the CLI runs it in |
 | `chat.abort` | `sessionId` | Aborts the runtime and emits the terminal `complete` on its behalf (`:415-438`) |

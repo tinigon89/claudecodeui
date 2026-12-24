@@ -8,8 +8,10 @@ export type MonitorPendingApproval = {
   receivedAt: number;
 };
 
+type RunningEntry = { sessionId: string; startedAt: number; background?: boolean; tasks?: Array<{ taskType: string }> };
+
 type MonitorDependencies = {
-  listRunning(): Promise<Array<{ sessionId: string; startedAt: number; background?: boolean }>>;
+  listRunning(): Promise<RunningEntry[]>;
   listPendingApprovals(sessionId: string): MonitorPendingApproval[];
   /** How the session's last app-driven turn ended; null when the app drove none. */
   readRunResult(sessionId: string): { exitCode: number; aborted: boolean; completedAt: number } | null;
@@ -30,6 +32,17 @@ type MonitorSnapshot = {
 
 /** One stretch of work. `seenAt` separates its own run result from an older run's. */
 type Activity = { startedAt: number; background: boolean; seenAt: number };
+
+/**
+ * Whether a session's turn is over and only commands it started, such as a dev
+ * server, are left. It waits for the user like any finished session, and the
+ * command may never end. One that does report back shows as a turn of its own.
+ */
+function hasOnlyCommandsLeft(entry: RunningEntry): boolean {
+  return entry.background === true
+    && Boolean(entry.tasks?.length)
+    && entry.tasks!.every((task) => task.taskType === 'local_bash');
+}
 
 /** A subscriber's failure must not cost the other sessions their report. */
 function notify(callback: () => void): void {
@@ -83,7 +96,7 @@ export function createAssistantMonitor(deps: MonitorDependencies) {
   };
 
   const look = async (): Promise<void> => {
-    let listed: Awaited<ReturnType<MonitorDependencies['listRunning']>>;
+    let listed: RunningEntry[];
     try {
       listed = await deps.listRunning();
     } catch (error) {
@@ -93,7 +106,9 @@ export function createAssistantMonitor(deps: MonitorDependencies) {
     }
 
     const now = Date.now();
-    const running = new Map(listed.filter((entry) => !deps.isIgnored(entry.sessionId)).map((entry) => [entry.sessionId, entry]));
+    const running = new Map(listed
+      .filter((entry) => !deps.isIgnored(entry.sessionId) && !hasOnlyCommandsLeft(entry))
+      .map((entry) => [entry.sessionId, entry]));
     const settledNow = [...settled];
     settled.clear();
 

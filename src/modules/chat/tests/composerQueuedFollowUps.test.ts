@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import { i18n } from '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
-import type { BackgroundSendChoice, ChatMessage, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
+import type { ChatMessage, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
  * #1587: follow-ups submitted while a turn runs used to replace each other in
@@ -265,33 +265,6 @@ test('typing after the server sent the queued message does not bring it back', a
 
   assert.equal(server.get('session-1')?.text, 'still writing the next one', 'the text was saved');
   assert.equal(queuedOnServer(), null, 'and A, already sent, is not queued again');
-});
-
-test('queueing behind background work adds to a message already waiting there', async () => {
-  const background: SessionActivityMap = new Map([[
-    'session-1',
-    { statusText: null, canInterrupt: false, startedAt: 1, background: true, tasks: [] },
-  ]]);
-  const { view } = render({ isLoading: false, processingSessions: background });
-
-  const queueBehindWork = async (text: string) => {
-    await act(async () => { view.result.current.setInput(text); });
-    let pending!: Promise<void>;
-    act(() => {
-      pending = view.result.current.handleSubmit({ preventDefault: () => undefined } as never);
-    });
-    await waitFor(() => assert.notEqual(view.result.current.backgroundSendPrompt, null));
-    await act(async () => {
-      view.result.current.resolveBackgroundSendPrompt('queue' as BackgroundSendChoice);
-      await pending;
-    });
-  };
-
-  await queueBehindWork('after the job: A');
-  await queueBehindWork('after the job: B');
-
-  assert.equal(queuedOnServer()?.content, 'after the job: A\n\nafter the job: B');
-  assert.equal(view.result.current.queuedDraft?.content, 'after the job: A\n\nafter the job: B');
 });
 
 test('editing the merged card brings every follow-up back and takes it off the queue', async () => {

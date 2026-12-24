@@ -72,16 +72,13 @@ async function sendClaimedQueuedMessage(
 /**
  * Whether a queued turn has to keep waiting for the session.
  *
- * A turn that ends with background work still going (a backgrounded command,
- * agent or workflow) is marked completed, but its CLI process stays open so
- * that work can report back. A new turn replaces that process and stops the
- * work, which is why the composer asks before an interactive send. A queued
- * turn was promised to go "when this finishes", so it waits for that work too.
+ * Background work a turn left going (a dev server, say) is no reason to: the
+ * next turn runs beside it, and it may never end.
  */
-function isSessionBusy(sessionId: string, runtime: ProviderRuntimeGateway): boolean {
+function isSessionBusy(sessionId: string): boolean {
   // sessionsSending too: a scheduled turn can complete before its send settles,
   // and the session's next due row would then interrupt this queued turn.
-  return chatRunRegistry.isProcessing(sessionId) || runtime.hasBackgroundWork(sessionId) || sessionsSending.has(sessionId);
+  return chatRunRegistry.isProcessing(sessionId) || sessionsSending.has(sessionId);
 }
 
 /**
@@ -98,7 +95,7 @@ export async function dispatchQueuedMessages(
   let claimed = 0;
 
   await Promise.all(candidates.map(async (candidate) => {
-    if (isSessionBusy(candidate.sessionId, runtime)) {
+    if (isSessionBusy(candidate.sessionId)) {
       return;
     }
     if (!sessionDraftsDb.claimQueuedMessage(candidate)) {
@@ -117,12 +114,30 @@ function recordFailure(row: ScheduledMessageRow, reason: string): void {
   announceScheduledMessagesChanged(row.session_id);
 }
 
+/**
+ * Resolves once a turn of the session ends with background work still going.
+ * The provider's own promise then lasts as long as that work, which for a dev
+ * server is for good.
+ */
+function waitForTurnLeavingWork(sessionId: string, runtime: ProviderRuntimeGateway) {
+  let stop = () => {};
+  const ended = new Promise<{ started: true; error: null }>((resolve) => {
+    stop = onRunSettled((settledId) => {
+      if (settledId === sessionId && runtime.hasBackgroundWork(sessionId)) {
+        resolve({ started: true, error: null });
+      }
+    });
+  });
+  return { ended, stop };
+}
+
 async function sendClaimedMessage(
   row: ScheduledMessageRow,
   runtime: ProviderRuntimeGateway,
 ): Promise<void> {
+  const leavingWork = waitForTurnLeavingWork(row.session_id, runtime);
   try {
-    const result = await runDetachedChatTurn(
+    const turn = runDetachedChatTurn(
       {
         sessionId: row.session_id,
         userId: row.user_id,
@@ -135,6 +150,7 @@ async function sendClaimedMessage(
       },
       { runtime },
     );
+    const result = await Promise.race([turn, leavingWork.ended]);
 
     // Recorded rather than retried, and recorded whether the run never started
     // (deleted session, unavailable provider) or started and then failed.
@@ -146,6 +162,8 @@ async function sendClaimedMessage(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     recordFailure(row, message);
+  } finally {
+    leavingWork.stop();
   }
 }
 
@@ -177,7 +195,6 @@ export async function dispatchDueScheduledMessages(
   // none is recorded as sent while it still waits and no poll gap opens
   // between them. A turn the user starts meanwhile is still interrupted, as
   // any scheduled send interrupts the active run.
-  // shortcut: a session's next row waits for the whole earlier send, background work included (the runtime ends that hold after 30 idle minutes); interrupt instead if timeliness matters more.
   let sent = 0;
   await Promise.all(due.map(async (first) => {
     const sessionId = first.session_id;
@@ -212,10 +229,9 @@ function logPassFailure(error: unknown): void {
 }
 
 /**
- * One poll's work. A send waits for its whole turn, and a Claude turn that
- * leaves background work running (a Monitor, say) stays open until that work
- * reports back, so passes must not wait on each other: claims are
- * transactional, and a queued turn skips a session that is still busy.
+ * One poll's work. A send waits for its whole turn, which can take long, so
+ * passes must not wait on each other: claims are transactional, and a queued
+ * turn skips a session that is still busy.
  *
  * Exported so a test can drive overlapping passes.
  */

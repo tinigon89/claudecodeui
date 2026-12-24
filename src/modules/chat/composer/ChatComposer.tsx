@@ -96,8 +96,8 @@ type ChatComposerProps = {
   onCancelScheduledMessage: (id: string) => void;
   onEditQueuedDraft: () => void;
   onDeleteQueuedDraft: () => void;
-  /** Handle send menu choices (queue, steer, side question, send). */
-  onSendMenuChoice?: (choice: 'queue' | 'steer' | 'sideQuestion' | 'send') => void;
+  /** Handle send menu choices (queue, steer, side question). */
+  onSendMenuChoice?: (choice: 'queue' | 'steer' | 'sideQuestion') => void;
   /** False until the capability matrix has loaded, or for a provider it does not list; passed through to the send menu and the background-send dialog so neither offers a side question that would be refused. */
   supportsSideQuestions?: boolean;
   /** Whether the provider can take a message into a running turn; gates the send menu's Steer row the same way `supportsSideQuestions` gates its row. */
@@ -577,13 +577,12 @@ export default function ChatComposer({
               providerLabel={providerLabel}
             />
 
-            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
+            {isLoading && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is
               // something to send: an empty composer during a turn keeps the
-              // one-tap ■ Stop below, and an empty composer during background
-              // work keeps the plain disabled ↑, exactly as on `main`.
+              // one-tap ■ Stop below. Background work keeps the plain button:
+              // the message runs beside it.
               <ComposerSendMenu
-                state={isLoading ? 'responding' : 'background'}
                 hasInput={hasAnyInput}
                 hasText={Boolean(input.trim())}
                 canAbortSession={canAbortSession}

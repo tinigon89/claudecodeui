@@ -6,7 +6,7 @@ import {
   type MonitorPendingApproval,
 } from '@/modules/assistant/services/assistant-monitor.service.js';
 
-type Running = { sessionId: string; startedAt: number; background?: boolean };
+type Running = { sessionId: string; startedAt: number; background?: boolean; tasks?: Array<{ taskType: string }> };
 type RunResult = { exitCode: number; aborted: boolean; completedAt: number };
 
 /** A monitor over a world the test edits between ticks. */
@@ -157,6 +157,42 @@ test('a turn that ended with background work finishes when that work leaves the 
   world.running = [];
   await monitor.tick();
   assert.deepEqual(world.finished, [{ sessionId: 'a', outcome: 'completed' }]);
+});
+
+test('a turn that leaves only a command running is finished at once, every time', async () => {
+  // A dev server never ends; the session has answered and waits for the user.
+  const devServer = { sessionId: 'a', startedAt: 40, background: true, tasks: [{ taskType: 'local_bash' }] };
+  const { world, monitor } = createWorld();
+  world.running = [{ sessionId: 'a', startedAt: 10 }];
+  await monitor.tick();
+  world.results.set('a', ok());
+  world.running = [devServer];
+  await monitor.settle('a');
+  await monitor.tick();
+  assert.deepEqual(world.finished, [{ sessionId: 'a', outcome: 'completed' }]);
+  assert.deepEqual(monitor.snapshot().running, [], 'and it is listed as finished, not as running');
+
+  world.running = [{ sessionId: 'a', startedAt: 50, tasks: devServer.tasks }];
+  await monitor.tick();
+  assert.equal(monitor.snapshot().running.length, 1, 'a new turn counts, whatever runs beside it');
+  world.results.set('a', ok(Date.now() + 2000));
+  world.running = [devServer];
+  await monitor.settle('a');
+  assert.equal(world.finished.length, 2);
+
+  world.running = [];
+  await monitor.tick();
+  assert.equal(world.finished.length, 2, 'stopping the server is not another finish');
+});
+
+test('a command beside an agent does not make the session finished', async () => {
+  const { world, monitor } = createWorld();
+  world.running = [{ sessionId: 'a', startedAt: 10 }];
+  await monitor.tick();
+  world.results.set('a', ok());
+  world.running = [{ sessionId: 'a', startedAt: 40, background: true, tasks: [{ taskType: 'local_bash' }, { taskType: 'local_agent' }] }];
+  await monitor.settle('a');
+  assert.deepEqual(world.finished, []);
 });
 
 test('a run result older than the current activity is ignored', async () => {

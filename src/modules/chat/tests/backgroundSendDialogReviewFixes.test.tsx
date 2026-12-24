@@ -27,7 +27,7 @@ describe('the background-work send dialog with an attachment-only composer', () 
     render(<BackgroundSendDialog prompt={PROMPT} supportsSideQuestions hasText={false} onResolve={() => {}} />);
 
     expect(screen.queryByRole('button', { name: 'Side question' })).toBeNull();
-    expect(allButtonNames()).toEqual(['Cancel', 'Queue', 'Send anyway']);
+    expect(allButtonNames()).toEqual(['Cancel', 'Send anyway']);
   });
 
   it('still shows the side-question button when hasText is left out, since the default is true', () => {

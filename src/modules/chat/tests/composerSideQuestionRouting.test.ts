@@ -22,7 +22,7 @@ import type { PermissionMode, Project, ProjectSession, SessionActivityMap } from
  *   session, before the in-flight queue would take it.
  *
  * The menu's entry point is the hook member the Contract names,
- * `handleSendMenuChoice(choice: 'queue' | 'sideQuestion' | 'send'): Promise<void>`.
+ * `handleSendMenuChoice(choice: 'queue' | 'sideQuestion'): Promise<void>`.
  *
  * Side questions are gated on the provider's capability: the hook takes
  * `supportsSideQuestions`, false until the capability matrix has loaded. Every
@@ -64,7 +64,7 @@ const responding: SessionActivityMap = new Map([[
 ]]);
 
 type Frame = { type: string; sessionId?: string; sideQuestionId?: string; question?: string; options?: { model?: string } };
-type SendMenuChoice = 'queue' | 'sideQuestion' | 'send';
+type SendMenuChoice = 'queue' | 'sideQuestion';
 type ComposerState = ReturnType<typeof useChatComposerState> & {
   handleSendMenuChoice: (choice: SendMenuChoice) => void | Promise<void>;
 };
@@ -183,6 +183,7 @@ for (const [name, state] of [
 
 test('Side question in the background-work dialog sends one chat.side_question on the current model, and nothing else', async () => {
   const { view, of, types } = render({ isLoading: false, processingSessions: backgroundOnly });
+  await act(async () => { view.result.current.beginEditMessage({ type: 'user', content: 'old', timestamp: 1, transcriptAnchorId: 'anchor-1' }); });
   await act(async () => { view.result.current.setInput('hello'); });
 
   let pending!: Promise<void>;
@@ -202,20 +203,6 @@ test('Side question in the background-work dialog sends one chat.side_question o
   assert.equal(view.result.current.input, '', 'the composer is cleared');
 });
 
-test('Queue from the send menu over background work queues without opening the dialog', async () => {
-  const { view, of, promptsSeen } = render({ isLoading: false, processingSessions: backgroundOnly });
-  await act(async () => { view.result.current.setInput('hello'); });
-
-  await choose(view, 'queue');
-
-  assert.equal(promptsSeen.length, 0, 'the choice was already made in the menu');
-  assert.equal(appendQueuedMessage.mock.calls.length, 1);
-  assert.equal(appendQueuedMessage.mock.calls[0]?.[0], 'session-1');
-  assert.equal(of('chat.send').length, 0);
-  assert.equal(of('chat.side_question').length, 0);
-  assert.equal(view.result.current.input, '');
-});
-
 test('Queue from the send menu while a turn is written queues the message', async () => {
   const { view, of, promptsSeen } = render({ isLoading: true, processingSessions: responding });
   await act(async () => { view.result.current.setInput('hello'); });
@@ -226,18 +213,6 @@ test('Queue from the send menu while a turn is written queues the message', asyn
   assert.equal(appendQueuedMessage.mock.calls.length, 1);
   assert.equal(of('chat.send').length, 0);
   assert.equal(of('chat.side_question').length, 0);
-});
-
-test('Send anyway from the send menu sends without opening the dialog', async () => {
-  const { view, of, promptsSeen } = render({ isLoading: false, processingSessions: backgroundOnly });
-  await act(async () => { view.result.current.setInput('hello'); });
-
-  await choose(view, 'send');
-
-  assert.equal(promptsSeen.length, 0, 'the choice was already made in the menu');
-  assert.equal(of('chat.send').length, 1);
-  assert.equal(of('chat.side_question').length, 0);
-  assert.equal(appendQueuedMessage.mock.calls.length, 0);
 });
 
 for (const [name, state] of [

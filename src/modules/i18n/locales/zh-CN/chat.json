@@ -290,9 +290,8 @@
       "count": "{{count}} 个任务",
       "prompt": {
         "title": "此会话仍有后台任务正在运行",
-        "description": "发送新消息会开始新一轮对话，并停止这些后台任务；尚未返回的结果将丢失。可将消息加入队列，等任务结束后再发送。",
+        "description": "替换这条消息会回退对话，并停止这些后台任务；尚未返回的结果将丢失。",
         "cancel": "取消",
-        "queue": "排队发送",
         "sendAnyway": "仍然发送",
         "sideQuestion": "临时提问"
       }
@@ -426,8 +425,7 @@
     "trigger": "发送选项",
     "queue": {
       "label": "排队发送",
-      "descriptionResponding": "本轮回复结束后发送",
-      "descriptionBackground": "后台任务结束后发送"
+      "descriptionResponding": "本轮回复结束后发送"
     },
     "steer": {
       "label": "追加指令",
@@ -440,10 +438,6 @@
     "stop": {
       "label": "停止",
       "description": "停止生成当前回复"
-    },
-    "sendAnyway": {
-      "label": "仍然发送",
-      "description": "立即发送，并停止后台任务"
     }
   },
   "misc": {

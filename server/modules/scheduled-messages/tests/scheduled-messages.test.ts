@@ -164,14 +164,14 @@ test('a queued message stays pending while its session is busy', async () => {
   });
 });
 
-test('a queued message waits for background work its session\'s last turn left running', async () => {
+test('a queued message does not wait for background work its session\'s last turn left running', async () => {
   await withIsolatedDatabase(async (userId) => {
     sessionDraftsDb.saveDraft(userId, SESSION_ID, {
       text: '',
-      queuedMessage: { content: 'send after the background job' },
+      queuedMessage: { content: 'now change the title' },
     });
-    // Turn A ended, so its run is completed, but it backgrounded a command
-    // that is still running under A's CLI process.
+    // The turn it was queued behind is over, but left a dev server running,
+    // which may never end. The next turn runs alongside it.
     const runA = chatRunRegistry.startRun({
       appSessionId: SESSION_ID,
       provider: 'claude',
@@ -179,25 +179,13 @@ test('a queued message waits for background work its session\'s last turn left r
       connection: null,
       userId,
     });
-    runA!.writer.sendComplete({ exitCode: 0 });
-    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
-
-    let backgroundWork = true;
     const runs: RunCall[] = [];
-    const runtime = createRuntime(runs, 'ok', [], (sessionId) => sessionId === SESSION_ID && backgroundWork);
+    const runtime = createRuntime(runs, 'ok', [], (sessionId) => sessionId === SESSION_ID);
+    assert.equal(await dispatchQueuedMessages(runtime), 0, 'the turn itself is still waited for');
 
-    // Starting B now would replace that process and stop the command.
-    assert.equal(await dispatchQueuedMessages(runtime), 0);
-    assert.equal(runs.length, 0);
-    assert.deepEqual(sessionDraftsDb.getDrafts(userId)[0]?.queuedMessage, {
-      content: 'send after the background job',
-    });
-
-    // Once the work has reported back, B goes on the next pass.
-    backgroundWork = false;
+    runA!.writer.sendComplete({ exitCode: 0 });
     assert.equal(await dispatchQueuedMessages(runtime), 1);
-    assert.equal(runs.length, 1);
-    assert.equal(runs[0].command, 'send after the background job');
+    assert.equal(runs[0].command, 'now change the title');
     assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
   });
 });
@@ -782,6 +770,38 @@ test('a queued turn waits while a scheduled send for its session is still going'
       await pass;
     }
     assert.equal(await dispatchQueuedMessages(runtime), 1);
+  });
+});
+
+test('a due message whose turn leaves work running does not hold back the session\'s next one', async () => {
+  // The provider's promise lasts as long as its process, and a dev server the
+  // turn started keeps that process up for good.
+  await withIsolatedDatabase(async (userId) => {
+    scheduledMessagesDb.create({ userId, sessionId: SESSION_ID, content: 'start the dev server', options: {}, scheduledFor: new Date(Date.now() - 3_000) });
+    scheduledMessagesDb.create({ userId, sessionId: SESSION_ID, content: 'then the tests', options: {}, scheduledFor: new Date(Date.now() - 2_000) });
+    const started: string[] = [];
+    const devServer = holdFirstRun();
+    const runtime = {
+      ...(createRuntime([]) as object),
+      hasBackgroundWork: () => started.length > 0,
+      run: (_provider: string, command: string, _options: unknown, writer: { sendComplete(opts: { exitCode: number }): void }) => {
+        started.push(command);
+        writer.sendComplete({ exitCode: 0 });
+        return devServer.run();
+      },
+    } as never;
+
+    const pass = dispatchDueScheduledMessages(runtime);
+    try {
+      for (let attempt = 0; attempt < 50 && started.length < 2; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.deepEqual(started, ['start the dev server', 'then the tests']);
+      assert.ok(scheduledMessagesDb.listForSession(userId, SESSION_ID).every((row) => row.status === 'sent'));
+    } finally {
+      devServer.release();
+      await pass;
+    }
   });
 });
 

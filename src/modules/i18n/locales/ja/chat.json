@@ -267,8 +267,7 @@
     "trigger": "送信オプション",
     "queue": {
       "label": "キューに追加",
-      "descriptionResponding": "このターンの終了後に送信",
-      "descriptionBackground": "バックグラウンド作業の終了後に送信"
+      "descriptionResponding": "このターンの終了後に送信"
     },
     "steer": {
       "label": "方向修正",
@@ -281,10 +280,6 @@
     "stop": {
       "label": "停止",
       "description": "作成中の応答を終了"
-    },
-    "sendAnyway": {
-      "label": "そのまま送信",
-      "description": "今すぐ送信します。バックグラウンド作業は停止します"
     }
   },
   "shell": {
@@ -345,9 +340,8 @@
       "count": "{{count}} 個のタスク",
       "prompt": {
         "title": "このセッションではバックグラウンド作業がまだ実行中です",
-        "description": "新しいメッセージを送ると新しいターンが始まり、その作業は停止します。まだ報告されていない内容は失われます。作業の終了後に送るには、メッセージをキューに追加してください。",
+        "description": "このメッセージを置き換えると会話が巻き戻され、その作業は停止します。まだ報告されていない内容は失われます。",
         "cancel": "キャンセル",
-        "queue": "キューに追加",
         "sendAnyway": "そのまま送信",
         "sideQuestion": "別枠の質問"
       }

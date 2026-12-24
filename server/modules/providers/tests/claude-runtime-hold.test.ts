@@ -256,9 +256,10 @@ test('an agent that ran in the foreground and settled before the result does not
   });
 });
 
-test('a new turn stops the tasks the held process still has going before letting it go', async () => {
+test('a turn that replaces the held process stops the tasks it still has going before letting it go', async () => {
   // Two runs on one session, each with its own scripted CLI: the first is
-  // held for a background agent, the second is the user's next message.
+  // held for a background agent, the second is an edited message, which
+  // rewinds the conversation and so cannot run on the first one's process.
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-runtime-hold-'));
   const first = createScriptedQuery();
   const second = createScriptedQuery();
@@ -288,7 +289,7 @@ test('a new turn stops the tasks the held process still has going before letting
     // superseded process would live on next to the new one for as long as
     // the agent runs. The stop has to reach it before stdin ends, because the
     // SDK drops control requests written to an ended stdin.
-    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd }, writer as never, { ...context, createQuery: second.createQuery });
+    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd, resumeAnchorId: 'row-1' }, writer as never, { ...context, createQuery: second.createQuery });
     await settle();
     assert.deepEqual(first.script.stopped, ['a1'], 'the held process is told to stop its agent');
     assert.equal(first.script.released(), true, 'and is then let go');
@@ -339,7 +340,7 @@ test('a held process is still let go when stopping its tasks throws', async () =
     await waitFor(() => sent.some((message) => message.kind === 'complete'));
     assert.equal(first.script.released(), false, 'the first process is held for its agent');
 
-    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd }, writer as never, { ...context, createQuery: second.createQuery });
+    const secondRun = queryClaudeSDK('Continue', { sessionId: SESSION_ID, cwd, resumeAnchorId: 'row-1' }, writer as never, { ...context, createQuery: second.createQuery });
     await settle();
     assert.equal(first.script.released(), true, 'the held process is let go anyway');
 
@@ -428,6 +429,53 @@ test('a held process is not let go while an approval is waiting', { concurrency:
     t.mock.timers.tick(30 * 60 * 1000);
     await waitForImmediate(() => script.released());
 
+    script.end();
+    await done;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('a held process is not let go while a command is running, however long it is silent', { concurrency: false }, async (t) => {
+  // A dev server says nothing for hours and is meant to; only stopping it, or
+  // its own exit, ends the hold. Agents keep the ceiling (see the test above).
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const drain = async () => {
+    for (let round = 0; round < 200; round += 1) {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
+  };
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-runtime-hold-'));
+  const { createQuery, script } = createScriptedQuery();
+  const sent: NormalizedMessage[] = [];
+  const writer = { send: (message: NormalizedMessage) => { sent.push(message); }, userId: null };
+  const sessions = new ClaudeSessionsProvider({ getLiveRunStartTime: () => null });
+  try {
+    const done = queryClaudeSDK('start the dev server', { sessionId: SESSION_ID, cwd }, writer as never, {
+      resolveProviderSessionId: () => null,
+      resolveResumeModel: async () => undefined,
+      getProviderModels: async () => CLAUDE_PREDEFINED_MODELS as never,
+      normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+      isProviderInstalled: async () => true,
+      createQuery,
+    });
+    script.emit(init());
+    script.emit(toolUse('toolu_dev', 'Bash', { command: 'npm run dev', run_in_background: true }));
+    script.emit(taskStarted('b1', 'toolu_dev', 'local_bash'));
+    script.emit(result());
+    for (let round = 0; round < 2000 && !sent.some((message) => message.kind === 'complete'); round += 1) {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
+    assert.ok(sent.some((message) => message.kind === 'complete'));
+    for (let halfHours = 0; halfHours < 4; halfHours += 1) {
+      t.mock.timers.tick(30 * 60 * 1000);
+      await drain();
+    }
+    assert.equal(script.released(), false);
+
+    script.emit(taskNotification('b1', 'toolu_dev', 'stopped'));
+    await drain();
+    assert.equal(script.released(), true, 'stopping it still ends the hold');
     script.end();
     await done;
   } finally {

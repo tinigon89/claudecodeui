@@ -244,9 +244,8 @@
     "backgroundTask": {
       "prompt": {
         "title": "Diese Sitzung hat noch Hintergrundarbeit laufen",
-        "description": "Eine neue Nachricht startet einen neuen Turn, der diese Arbeit stoppt; alles, was sie noch nicht gemeldet hat, geht verloren. Stell die Nachricht in die Warteschlange, um sie zu senden, wenn die Arbeit fertig ist.",
+        "description": "Das Ersetzen dieser Nachricht setzt die Unterhaltung zurück und stoppt diese Arbeit; alles, was sie noch nicht gemeldet hat, geht verloren.",
         "cancel": "Abbrechen",
-        "queue": "Einreihen",
         "sendAnyway": "Trotzdem senden",
         "sideQuestion": "Nebenfrage"
       }
@@ -334,8 +333,7 @@
     "trigger": "Sendeoptionen",
     "queue": {
       "label": "In Warteschlange stellen",
-      "descriptionResponding": "Senden, wenn dieser Durchlauf endet",
-      "descriptionBackground": "Senden, wenn die Hintergrundarbeit endet"
+      "descriptionResponding": "Senden, wenn dieser Durchlauf endet"
     },
     "steer": {
       "label": "Steuern",
@@ -348,10 +346,6 @@
     "stop": {
       "label": "Stoppen",
       "description": "Die Antwort beenden, die gerade geschrieben wird"
-    },
-    "sendAnyway": {
-      "label": "Trotzdem senden",
-      "description": "Jetzt senden; das beendet die Hintergrundarbeit"
     }
   },
   "modelLibrary": {

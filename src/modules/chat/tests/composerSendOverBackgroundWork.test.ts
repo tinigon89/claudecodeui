@@ -5,17 +5,15 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
-import { clearQueuedMessage, readQueuedMessage } from '@/shared/chatDrafts';
+import { clearQueuedMessage } from '@/shared/chatDrafts';
 import type * as ChatDrafts from '@/shared/chatDrafts';
-import type { BackgroundSendChoice, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
+import type { BackgroundSendChoice, ChatMessage, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
- * A session whose turn has ended with background work still running keeps
- * its composer usable — but a new turn replaces the CLI process that work
- * runs under, so the work is stopped or finishes where nothing listens. The
- * composer says so and asks before sending: send anyway, queue the message
- * until the work finishes (the server holds it while the work runs), or
- * cancel.
+ * A session whose turn has ended with background work still running takes the
+ * next message like an idle one: it runs beside that work. Only replacing an
+ * already-sent message rewinds the conversation, which stops the work, so the
+ * composer says so and asks first: send anyway, or cancel.
  */
 
 const { appendQueuedMessage } = vi.hoisted(() => ({ appendQueuedMessage: vi.fn() }));
@@ -50,7 +48,6 @@ const backgroundOnly: SessionActivityMap = new Map([[
   },
 ]]);
 
-const uploads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/assets/files'));
 
 const render = (processingSessions: SessionActivityMap) => {
   const sent: Array<{ type: string }> = [];
@@ -76,11 +73,19 @@ const render = (processingSessions: SessionActivityMap) => {
       setPendingPermissionRequests: () => undefined,
     }),
   );
-  const sends = () => sent.filter((message) => message.type === 'chat.send');
+  const sends = () => sent.filter((message) => message.type === 'chat.send' || message.type === 'chat.edit-send');
   return { view, sends };
 };
 
 type View = ReturnType<typeof render>['view'];
+
+const EDITED: ChatMessage = { type: 'user', content: 'the original message', timestamp: 1, transcriptAnchorId: 'anchor-1' };
+
+/** Opens an already-sent message for editing and types its replacement. */
+const editMessage = async (view: View, text: string) => {
+  await act(async () => { view.result.current.beginEditMessage(EDITED); });
+  await act(async () => { view.result.current.setInput(text); });
+};
 
 const startSubmit = (view: View) => {
   let pending!: Promise<void>;
@@ -124,9 +129,19 @@ afterEach(() => {
   localStorage.clear();
 });
 
-test('sending on a session with background work asks first, naming the session\'s own tasks', async () => {
+test('a message sent beside background work goes out at once', async () => {
   const { view, sends } = render(backgroundOnly);
   await act(async () => { view.result.current.setInput('hello'); });
+  await act(async () => { await startSubmit(view); });
+
+  assert.equal(view.result.current.backgroundSendPrompt, null, 'nothing is asked');
+  assert.deepEqual(sends().map((message) => message.type), ['chat.send']);
+  assert.equal(view.result.current.input, '');
+});
+
+test('replacing a sent message on a session with background work asks first, naming the session\'s own tasks', async () => {
+  const { view, sends } = render(backgroundOnly);
+  await editMessage(view, 'hello');
 
   const pending = startSubmit(view);
   await waitFor(() => assert.notEqual(view.result.current.backgroundSendPrompt, null));
@@ -144,7 +159,7 @@ test('sending on a session with background work asks first, naming the session\'
 
 test('cancel (the default answer to Enter, Esc or a click outside) sends nothing and keeps the draft', async () => {
   const { view, sends } = render(backgroundOnly);
-  await act(async () => { view.result.current.setInput('hello'); });
+  await editMessage(view, 'hello');
 
   await submitAndAnswer(view, 'cancel');
 
@@ -154,32 +169,9 @@ test('cancel (the default answer to Enter, Esc or a click outside) sends nothing
   assert.equal(view.result.current.backgroundSendPrompt, null, 'and the prompt closes');
 });
 
-test('queue persists the message behind the work with its uploaded files, sends nothing, and clears the composer', async () => {
-  const { view, sends } = render(backgroundOnly);
-  await act(async () => {
-    view.result.current.setInput('hello');
-    view.result.current.setAttachedFiles([new File(['notes'], 'notes.txt', { type: 'text/plain' })]);
-  });
-
-  await submitAndAnswer(view, 'queue');
-
-  assert.equal(sends().length, 0, 'queued: nothing is sent now');
-  assert.equal(uploads().length, 1, 'the files uploaded before the prompt are not uploaded again');
-  // Queued on the server at once, the same as queueing during a turn.
-  assert.equal(appendQueuedMessage.mock.calls.length, 1);
-  assert.equal(appendQueuedMessage.mock.calls[0]?.[0], 'session-1');
-  const stored = readQueuedMessage('session-1');
-  assert.equal(stored?.content, 'hello');
-  assert.deepEqual(stored?.attachments, [UPLOADED]);
-  assert.equal(stored?.options?.model, 'test-model');
-  assert.equal(view.result.current.queuedDraft?.content, 'hello', 'the queued card shows the message');
-  assert.equal(view.result.current.input, '', 'and the composer is cleared, as when queueing during a turn');
-  assert.equal(view.result.current.attachedFiles.length, 0);
-});
-
 test('send anyway sends the message', async () => {
   const { view, sends } = render(backgroundOnly);
-  await act(async () => { view.result.current.setInput('hello'); });
+  await editMessage(view, 'hello');
 
   await submitAndAnswer(view, 'send');
 
@@ -189,7 +181,7 @@ test('send anyway sends the message', async () => {
 
 test('a second submit while the prompt is open neither opens another prompt nor sends', async () => {
   const { view, sends } = render(backgroundOnly);
-  await act(async () => { view.result.current.setInput('hello'); });
+  await editMessage(view, 'hello');
 
   const first = startSubmit(view);
   await waitFor(() => assert.notEqual(view.result.current.backgroundSendPrompt, null));

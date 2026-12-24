@@ -13,10 +13,10 @@ type BackgroundSendDialogProps = {
 };
 
 /**
- * Rendered by chat's ChatComposer when a message is sent to a session whose
- * turn has ended but whose background work is still running. Sending now
- * stops that work, so the choices are to send anyway, queue the message until
- * the work finishes, or cancel.
+ * Rendered by chat's ChatComposer when an already-sent message is replaced in
+ * a session whose turn has ended but whose background work is still running.
+ * Rewinding the conversation stops that work, so the choices are to send
+ * anyway, ask on the side instead, or cancel.
  *
  * Cancel comes first in the DOM so Dialog's open-focus lands on it: an Enter
  * pressed right after the send that opened the prompt (a double Enter, a key
@@ -52,16 +52,13 @@ export default function BackgroundSendDialog({ prompt, supportsSideQuestions = f
 
         <p id="background-send-dialog-description" className="mt-3 text-sm text-muted-foreground">
           {t('claudeStatus.backgroundTask.prompt.description', {
-            defaultValue: 'A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.',
+            defaultValue: 'Replacing this message rewinds the conversation, which stops that work; anything it has not reported yet is lost.',
           })}
         </p>
 
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => onResolve('cancel')}>
             {t('claudeStatus.backgroundTask.prompt.cancel', { defaultValue: 'Cancel' })}
-          </Button>
-          <Button type="button" variant="default" onClick={() => onResolve('queue')}>
-            {t('claudeStatus.backgroundTask.prompt.queue', { defaultValue: 'Queue' })}
           </Button>
           {supportsSideQuestions && hasText && (
             <Button type="button" variant="outline" onClick={() => onResolve('sideQuestion')}>

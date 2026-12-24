@@ -937,6 +937,10 @@ export type ProviderRuntimeContext = {
   createQuery?: (input: { prompt: AsyncIterable<unknown>; options: AnyRecord }) => AsyncIterable<unknown> & {
     interrupt(): Promise<unknown>;
     stopTask?(taskId: string): Promise<void>;
+    setModel?(model?: string): Promise<void>;
+    // `any` because the SDK narrows both to literal unions the callers build at run time.
+    setPermissionMode?(mode: any): Promise<void>;
+    applyFlagSettings?(settings: any): Promise<void>;
   };
 };
 

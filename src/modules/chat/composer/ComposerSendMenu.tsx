@@ -17,21 +17,18 @@ const isApplePlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.te
 // this stays out of i18n (unlike the row's label and description).
 const SIDE_QUESTION_SHORTCUT = isApplePlatform ? '⌥↵' : 'Alt+↵';
 
-export type ComposerSendMenuState = 'responding' | 'background';
-export type ComposerSendMenuChoice = 'queue' | 'steer' | 'sideQuestion' | 'stop' | 'send';
+export type ComposerSendMenuChoice = 'queue' | 'steer' | 'sideQuestion' | 'stop';
 
 type ComposerSendMenuProps = {
-  /** Whether a turn is still being written, or only background work runs. */
-  state: ComposerSendMenuState;
-  /** Queue and Send anyway need text or an attachment; Stop never does. */
+  /** Queue needs text or an attachment; Stop never does. */
   hasInput: boolean;
   /** Side question cannot carry attachments, so it needs non-whitespace text on its own; defaults to `hasInput` so existing callers and tests, which never had attachment-only input, keep working. */
   hasText?: boolean;
-  /** Whether the viewed session can currently be interrupted. Only gates the Stop row (`state === 'responding'`); "Send anyway" over background work does not stop anything, so it keeps the existing background-state rule regardless. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
+  /** Whether the viewed session can currently be interrupted; gates the Stop row. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
   canAbortSession?: boolean;
   /** False until the capability matrix has loaded, or for a provider it does not list; the side-question row is left out rather than offered and then refused. */
   supportsSideQuestions?: boolean;
-  /** Same gate for the Steer row: whether the provider can take a message into the turn being written. Only `responding` has a turn to steer, so the row never shows for background work. */
+  /** Same gate for the Steer row: whether the provider can take a message into the turn being written. */
   supportsSteering?: boolean;
   /** Mirrors the composer's "send with Ctrl+Enter" setting, so Queue's hint names the key that actually sends; defaults to false, Enter-to-send, like the composer's own default. */
   sendByCtrlEnter?: boolean;
@@ -55,12 +52,10 @@ function ShortcutHint({ children }: { children: string }) {
 
 /**
  * Rendered by chat's ChatComposer in place of the send button while a turn is
- * written or only background work runs. The destructive choice (Stop, or
- * Send anyway over background work) is last and red, as in the
- * background-send dialog, so a tap on the first row can never stop or
- * override anything.
+ * written. The destructive choice (Stop) is last and red, so a tap on the
+ * first row can never stop anything.
  */
-export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, supportsSideQuestions = false, supportsSteering = false, canAbortSession = true, sendByCtrlEnter = false, steerByDefault = false, onSelect }: ComposerSendMenuProps) {
+export default function ComposerSendMenu({ hasInput, hasText = hasInput, supportsSideQuestions = false, supportsSteering = false, canAbortSession = true, sendByCtrlEnter = false, steerByDefault = false, onSelect }: ComposerSendMenuProps) {
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
@@ -72,30 +67,12 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
     onSelect(choice);
   };
 
-  const lastLabel = state === 'responding'
-    ? t('sendMenu.stop.label', { defaultValue: 'Stop' })
-    : t('sendMenu.sendAnyway.label', { defaultValue: 'Send anyway' });
-  const lastDescription = state === 'responding'
-    ? t('sendMenu.stop.description', { defaultValue: 'End the response being written' })
-    : t('sendMenu.sendAnyway.description', { defaultValue: 'Send now; this stops the background work' });
-  const lastChoice: ComposerSendMenuChoice = state === 'responding' ? 'stop' : 'send';
-  const queueDescription = state === 'responding'
-    ? t('sendMenu.queue.descriptionResponding', { defaultValue: 'Send when this turn ends' })
-    : t('sendMenu.queue.descriptionBackground', { defaultValue: 'Send when the background work ends' });
-  // Enter only queues while a turn is written; during background work it
-  // opens the "send anyway?" confirm dialog instead, so Queue gets no hint
-  // there, matching that row's own description above.
-  const sendKeyShortcut = state === 'responding'
-    ? (sendByCtrlEnter ? (isApplePlatform ? '⌘↵' : 'Ctrl+↵') : '↵')
-    : null;
+  const sendKeyShortcut = sendByCtrlEnter ? (isApplePlatform ? '⌘↵' : 'Ctrl+↵') : '↵';
   // With "Enter steers" on, the send key steers wherever the Steer row shows,
   // so its hint sits on that row instead of on Queue.
-  const sendKeySteers = steerByDefault && state === 'responding' && supportsSteering;
+  const sendKeySteers = steerByDefault && supportsSteering;
   const queueShortcut = sendKeySteers ? null : sendKeyShortcut;
   const steerShortcut = sendKeySteers ? sendKeyShortcut : null;
-  // Esc stops a running turn; background work has no key for Send anyway,
-  // so the last row's hint follows the same gate as Queue's.
-  const lastShortcut = state === 'responding' ? 'esc' : null;
 
   return (
     <>
@@ -124,11 +101,11 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
             isSelected={false}
             role="menuitem"
             label={t('sendMenu.queue.label', { defaultValue: 'Queue' })}
-            description={queueDescription}
+            description={t('sendMenu.queue.descriptionResponding', { defaultValue: 'Send when this turn ends' })}
             trailing={queueShortcut ? <ShortcutHint>{queueShortcut}</ShortcutHint> : undefined}
             onSelect={() => select('queue')}
           />
-          {state === 'responding' && supportsSteering && (
+          {supportsSteering && (
             // Right under Queue: both send the message to this session, and
             // differ only in when it is read. The first row stays Queue, so a
             // tap that lands early still does the safe thing.
@@ -155,18 +132,15 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
           )}
           <ComposerMenuSeparator />
           <ComposerMenuItem
-            // Background state keeps its own input-only rule: "Send anyway"
-            // does not stop anything. Only Stop (`responding`) depends on
-            // whether the session can actually be interrupted — matching the
-            // activity indicator's own Stop button, which hides for the same
-            // `canInterrupt: false` case.
-            disabled={state === 'background' ? !hasInput : !canAbortSession}
+            // Matches the activity indicator's own Stop button, which hides
+            // for the same `canInterrupt: false` case.
+            disabled={!canAbortSession}
             isSelected={false}
             role="menuitem"
-            label={lastLabel}
-            description={lastDescription}
-            trailing={lastShortcut ? <ShortcutHint>{lastShortcut}</ShortcutHint> : undefined}
-            onSelect={() => select(lastChoice)}
+            label={t('sendMenu.stop.label', { defaultValue: 'Stop' })}
+            description={t('sendMenu.stop.description', { defaultValue: 'End the response being written' })}
+            trailing={<ShortcutHint>esc</ShortcutHint>}
+            onSelect={() => select('stop')}
             destructive
           />
         </ComposerMenuSurface>,
