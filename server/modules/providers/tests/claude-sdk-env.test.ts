@@ -53,3 +53,45 @@ test('SDK sessions leave Claude in Chrome off unless CLAUDE_IN_CHROME turns it o
     assert.equal((await extraArgsWith(value))?.chrome, undefined, `value ${JSON.stringify(value)}`);
   }
 });
+
+// A member of a shared project may only write inside that project's folder.
+test('member sessions block writes outside the project and run in acceptEdits', () => {
+  const sdkOptions = mapCliOptionsToSDK({
+    memberRestricted: true,
+    permissionMode: 'bypassPermissions',
+    toolsSettings: { skipPermissions: true },
+  });
+  assert.equal(sdkOptions.permissionMode, 'acceptEdits');
+  assert.equal(sdkOptions.settings.permissions.blockWritesOutsideWorkingDirectories, true);
+  assert.deepEqual(sdkOptions.settingSources, ['project', 'user', 'local']);
+});
+
+test('member sessions never get Claude in Chrome', () => {
+  const previous = process.env.CLAUDE_IN_CHROME;
+  process.env.CLAUDE_IN_CHROME = '1';
+  try {
+    assert.equal(mapCliOptionsToSDK({ memberRestricted: true }).extraArgs?.chrome, undefined);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.CLAUDE_IN_CHROME;
+    } else {
+      process.env.CLAUDE_IN_CHROME = previous;
+    }
+  }
+});
+
+test('member settings keep ultracode settings', () => {
+  const { settings } = mapCliOptionsToSDK({ memberRestricted: true, model: 'opus', effort: 'ultracode' });
+  assert.equal(settings.ultracode, true);
+  assert.equal(settings.enableWorkflows, true);
+  assert.equal(settings.permissions.blockWritesOutsideWorkingDirectories, true);
+});
+
+test('admin sessions are unchanged', () => {
+  assert.equal(mapCliOptionsToSDK({}).settings, undefined);
+  const { settings, permissionMode } = mapCliOptionsToSDK({
+    model: 'opus', effort: 'ultracode', toolsSettings: { skipPermissions: true },
+  });
+  assert.equal(settings.permissions, undefined);
+  assert.equal(permissionMode, 'bypassPermissions');
+});

@@ -485,8 +485,23 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   // Claude in Chrome loads only when the CLI starts with --chrome: its "enabled
   // by default" setting covers interactive sessions, never SDK-driven ones.
   // Opt-in, because it drives the user's own signed-in Chrome on this machine.
-  if (isClaudeInChromeEnabled(process.env.CLAUDE_IN_CHROME)) {
+  // A project member is never given it: the browser is the admin's own.
+  if (!options.memberRestricted && isClaudeInChromeEnabled(process.env.CLAUDE_IN_CHROME)) {
     sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), chrome: null };
+  }
+
+  // A member of a shared project stays inside its folder (`cwd`): edits are
+  // accepted there, writes elsewhere are blocked, and no other mode the options
+  // ask for applies. Last, so nothing above can loosen it.
+  if (options.memberRestricted) {
+    sdkOptions.permissionMode = 'acceptEdits';
+    sdkOptions.settings = {
+      ...(sdkOptions.settings || {}),
+      permissions: {
+        ...(sdkOptions.settings?.permissions || {}),
+        blockWritesOutsideWorkingDirectories: true,
+      },
+    };
   }
 
   return sdkOptions;
