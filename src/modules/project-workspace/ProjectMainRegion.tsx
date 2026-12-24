@@ -1,10 +1,12 @@
 import { memo, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 
+import { AssistantPage } from '@/modules/assistant';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
 import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
 
-/** Rendered by ProjectWorkspaceShell to bind this module's project state to WorkspaceMain. */
+/** Rendered by ProjectWorkspaceShell to bind this module's project state to WorkspaceMain, or to show the assistant on its own route. */
 function ProjectMainRegion({
   isMobile,
   ws,
@@ -29,6 +31,8 @@ function ProjectMainRegion({
     routeSessionId,
   } = useProjectMainState();
 
+  const isAssistantOpen = useLocation().pathname === '/assistant';
+
   const handleOpenSidebar = useCallback(() => {
     setSidebarOpen(true);
   }, [setSidebarOpen]);
@@ -50,6 +54,16 @@ function ProjectMainRegion({
   const handleProjectsRefresh = useCallback(() => {
     void refreshProjectsSilently();
   }, [refreshProjectsSilently]);
+
+  const handleOpenFromAssistant = useCallback((targetSessionId: string) => {
+    // Requests and replies are in the chat, whichever tab was open last.
+    setActiveTab('chat');
+    navigate(`/session/${targetSessionId}`);
+  }, [navigate, setActiveTab]);
+
+  if (isAssistantOpen) {
+    return <AssistantPage isMobile={isMobile} onMenuClick={handleOpenSidebar} onOpenSession={handleOpenFromAssistant} />;
+  }
 
   return (
     <WorkspaceMain

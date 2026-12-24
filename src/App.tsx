@@ -123,6 +123,7 @@ export default function App() {
                     <Routes>
                       <Route path="/" element={<ProjectWorkspaceRoute />} />
                       <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
+                      <Route path="/assistant" element={<ProjectWorkspaceRoute />} />
                     </Routes>
                   </Router>
                 </ProtectedRoute>

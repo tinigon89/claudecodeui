@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, test, vi } from 'vitest';
+
+import type { AssistantBoard, AssistantState } from '@/shared/types';
+
+/** The board answers one question: which of my sessions need me, and what for. */
+
+const actions = {
+  enableAudio: vi.fn(),
+  markSeen: vi.fn(),
+  resolveApproval: vi.fn(),
+  setVoiceEnabled: vi.fn(),
+  setDeviceSelected: vi.fn(),
+  renameDevice: vi.fn(),
+  readSummary: vi.fn(),
+  setVoice: vi.fn(),
+  previewVoice: vi.fn(),
+};
+let assistant: Record<string, unknown>;
+vi.mock('@/modules/assistant/context/AssistantProvider', () => ({ useAssistant: () => assistant }));
+
+const { default: AssistantPage } = await import('@/modules/assistant/AssistantPage');
+
+const EMPTY: AssistantBoard = { waiting: [], running: [], finished: [], failed: [] };
+const APPROVAL = {
+  sessionId: 's1', projectName: 'MC3D-Player', sessionName: 'Sửa build', requestId: 'r1',
+  toolName: 'Bash', detail: 'npm run build', answerable: true, receivedAt: 1,
+};
+const FULL: AssistantBoard = {
+  waiting: [APPROVAL],
+  running: [
+    { sessionId: 's2', projectName: 'Meocon', sessionName: 'Thêm ảnh', startedAt: Date.now() - 4 * 60_000 - 5000, background: false },
+    { sessionId: 's3', projectName: 'Voxkey', sessionName: 'Chạy test', startedAt: Date.now() - 1000, background: true },
+  ],
+  failed: [{ sessionId: 's4', projectName: 'ScreencpyUI', sessionName: 'Build', outcome: 'failed', summary: 'Build lỗi.', finishedAt: 1 }],
+  finished: [{ sessionId: 's5', projectName: 'flectar-mail', sessionName: 'Gửi mail', outcome: 'completed', summary: null, finishedAt: 1 }],
+};
+const VOICES = [
+  { id: 'hai-dang', name: 'Hải Đăng', description: 'Nam · Bắc', isDefault: true },
+  { id: 'truc-ly', name: 'Trúc Ly', description: 'Nữ · Bắc', isDefault: false },
+];
+const DEVICES = [
+  { deviceId: 'd1', name: 'Máy tính', selected: true, connected: true, audioReady: true },
+  { deviceId: 'd2', name: 'Điện thoại', selected: false, connected: false, audioReady: false },
+];
+
+const show = (state: Partial<AssistantState> = {}, rest: Record<string, unknown> = {}) => {
+  assistant = {
+    ...actions,
+    state: { board: EMPTY, devices: DEVICES, voiceEnabled: true, voices: VOICES, voice: null, ...state },
+    connected: true,
+    deviceId: 'd1',
+    audioReady: true,
+    speechProblem: null,
+    ...rest,
+  };
+  const onOpenSession = vi.fn();
+  const onMenuClick = vi.fn();
+  const view = render(<AssistantPage isMobile={false} onMenuClick={onMenuClick} onOpenSession={onOpenSession} />);
+  return { onOpenSession, onMenuClick, view };
+};
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const isShown = (text: string | RegExp) => screen.queryByText(text) !== null;
+const isDisabled = (name: string) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;
+const headings = () => screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+
+beforeEach(() => {
+  for (const action of Object.values(actions)) {
+    action.mockClear();
+  }
+});
+
+test('shows the four groups with counts and hides empty ones', () => {
+  const { view } = show({ board: FULL });
+  assert.deepEqual(headings().slice(0, 4), ['Chờ bạn (1)', 'Đang chạy (2)', 'Lỗi (1)', 'Vừa xong (1)']);
+  for (const text of ['npm run build', '4 phút', 'Build lỗi.', 'Đang chạy nền · dưới 1 phút']) {
+    assert.ok(isShown(text), text);
+  }
+  view.unmount();
+
+  show({ board: { ...EMPTY, finished: FULL.finished } });
+  assert.deepEqual(headings().slice(0, 1), ['Vừa xong (1)']);
+  assert.equal(isShown(/Đang chạy/), false);
+});
+
+test('an empty board says "Chưa có gì cần bạn xem."', () => {
+  const { view } = show();
+  assert.ok(isShown('Chưa có gì cần bạn xem.'));
+  view.unmount();
+  show({ board: FULL });
+  assert.equal(isShown('Chưa có gì cần bạn xem.'), false);
+});
+
+test('Cho phép and Từ chối send the decision and disable both buttons', () => {
+  for (const [name, allow] of [['Cho phép', true], ['Từ chối', false]] as const) {
+    actions.resolveApproval.mockClear();
+    const { view } = show({ board: FULL });
+    press(name);
+    assert.deepEqual(actions.resolveApproval.mock.calls, [['r1', allow]]);
+    assert.ok(isDisabled('Cho phép') && isDisabled('Từ chối'));
+    view.unmount();
+  }
+});
+
+test('a request that is not answerable offers only Mở', () => {
+  const { onOpenSession } = show({ board: { ...EMPTY, waiting: [{ ...APPROVAL, answerable: false }] } });
+  assert.equal(screen.queryByRole('button', { name: 'Cho phép' }), null);
+  assert.equal(screen.queryByRole('button', { name: 'Từ chối' }), null);
+  press('Mở Sửa build');
+  assert.deepEqual(onOpenSession.mock.calls, [['s1']]);
+});
+
+test('Đã xem clears finished and failed', () => {
+  const { view } = show({ board: FULL });
+  press('Đã xem');
+  assert.deepEqual(actions.markSeen.mock.calls, [[]]);
+  view.unmount();
+  // A board with only failures can be cleared too.
+  show({ board: { ...EMPTY, failed: FULL.failed } });
+  press('Đã xem');
+  assert.equal(actions.markSeen.mock.calls.length, 2);
+});
+
+test('Mở opens the session', () => {
+  const { onOpenSession } = show({ board: FULL });
+  for (const name of ['Mở Sửa build', 'Mở Thêm ảnh', 'Mở Build', 'Mở Gửi mail']) {
+    press(name);
+  }
+  assert.deepEqual(onOpenSession.mock.calls, [['s1'], ['s2'], ['s4'], ['s5']]);
+});
+
+test('shows "Bật tiếng ở thiết bị này" until audio is ready', () => {
+  const { view } = show({}, { audioReady: false });
+  press('Bật tiếng ở thiết bị này');
+  assert.equal(actions.enableAudio.mock.calls.length, 1);
+  view.unmount();
+  show();
+  assert.equal(screen.queryByRole('button', { name: 'Bật tiếng ở thiết bị này' }), null);
+});
+
+test('no-voice shows "Thiết bị này chưa có giọng đọc tiếng Việt."', () => {
+  const { view } = show({}, { speechProblem: 'no-voice' });
+  assert.ok(isShown('Thiết bị này chưa có giọng đọc tiếng Việt.'));
+  view.unmount();
+  show({}, { speechProblem: 'blocked', audioReady: false });
+  assert.ok(isShown('Trình duyệt đang chặn âm thanh. Bấm "Bật tiếng ở thiết bị này".'));
+});
+
+test('checking a device sends set-device-selected; its name can be edited', () => {
+  show();
+  const here = screen.getByRole('checkbox', { name: 'Máy tính (thiết bị này)' }) as HTMLInputElement;
+  const phone = screen.getByRole('checkbox', { name: 'Điện thoại · không kết nối' }) as HTMLInputElement;
+  assert.deepEqual([here.checked, phone.checked], [true, false]);
+  fireEvent.click(phone);
+  assert.deepEqual(actions.setDeviceSelected.mock.calls, [['d2', true]]);
+
+  press('Đổi tên Điện thoại');
+  const input = screen.getByRole('textbox', { name: 'Tên mới của Điện thoại' });
+  fireEvent.change(input, { target: { value: ' Điện thoại Android ' } });
+  fireEvent.submit(input.closest('form') as HTMLFormElement);
+  assert.deepEqual(actions.renameDevice.mock.calls, [['d2', 'Điện thoại Android']]);
+  assert.equal(screen.queryByRole('textbox'), null);
+});
+
+test('Escape and an empty name leave the device name alone', () => {
+  show();
+  press('Đổi tên Máy tính');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Khác' } });
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+  assert.equal(screen.queryByRole('textbox'), null);
+
+  press('Đổi tên Máy tính');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '  ' } });
+  fireEvent.submit(screen.getByRole('textbox').closest('form') as HTMLFormElement);
+  assert.equal(actions.renameDevice.mock.calls.length, 0);
+});
+
+test('a connected device without sound says so', () => {
+  show({ devices: [{ ...DEVICES[1], connected: true }] });
+  assert.ok(screen.getByRole('checkbox', { name: 'Điện thoại · chưa bật tiếng' }));
+});
+
+test('choosing a voice sends set-voice, and Nghe thử sends preview-voice', () => {
+  const { view } = show();
+  const picker = screen.getByRole('combobox', { name: 'Giọng đọc' }) as HTMLSelectElement;
+  assert.equal(picker.value, 'hai-dang');
+  assert.deepEqual(within(picker).getAllByRole('option').map((option) => option.textContent), ['Hải Đăng · Nam · Bắc', 'Trúc Ly · Nữ · Bắc']);
+  fireEvent.change(picker, { target: { value: 'truc-ly' } });
+  assert.deepEqual(actions.setVoice.mock.calls, [['truc-ly']]);
+  view.unmount();
+
+  show({ voice: 'truc-ly' });
+  assert.equal((screen.getByRole('combobox') as HTMLSelectElement).value, 'truc-ly');
+  press('Nghe thử');
+  assert.deepEqual(actions.previewVoice.mock.calls, [['truc-ly']]);
+});
+
+test('without the voice server the picker is replaced by "Đang dùng giọng của trình duyệt."', () => {
+  show({ voices: [] });
+  assert.ok(isShown('Đang dùng giọng của trình duyệt.'));
+  assert.equal(screen.queryByRole('combobox'), null);
+  assert.equal(screen.queryByRole('button', { name: 'Nghe thử' }), null);
+});
+
+test('the voice switch and the summary button', () => {
+  const { view } = show();
+  const voiceSwitch = screen.getByRole('switch', { name: 'Đọc báo cáo' });
+  assert.equal(voiceSwitch.getAttribute('aria-checked'), 'true');
+  fireEvent.click(voiceSwitch);
+  assert.deepEqual(actions.setVoiceEnabled.mock.calls, [[false]]);
+  press('Nghe tóm tắt');
+  assert.equal(actions.readSummary.mock.calls.length, 1);
+  view.unmount();
+
+  show({ voiceEnabled: false });
+  fireEvent.click(screen.getByRole('switch', { name: 'Đọc báo cáo' }));
+  assert.deepEqual(actions.setVoiceEnabled.mock.lastCall, [true]);
+});
+
+test('a lost connection shows "Mất kết nối, đang nối lại…" and takes no decisions', () => {
+  const { view } = show({ board: FULL }, { connected: false });
+  assert.ok(isShown('Mất kết nối, đang nối lại…'));
+  assert.ok(isDisabled('Cho phép') && isDisabled('Từ chối') && isDisabled('Đã xem'));
+  view.unmount();
+
+  show({}, { connected: false, state: null });
+  assert.ok(isShown('Đang kết nối…'));
+  assert.equal(isShown('Chưa có gì cần bạn xem.'), false);
+});
+
+test('the menu button is there on a phone only', () => {
+  const { view } = show();
+  assert.equal(screen.queryByRole('button', { name: 'Mở menu' }), null);
+  view.unmount();
+  const onMenuClick = vi.fn();
+  render(<AssistantPage isMobile onMenuClick={onMenuClick} onOpenSession={vi.fn()} />);
+  press('Mở menu');
+  assert.equal(onMenuClick.mock.calls.length, 1);
+});
