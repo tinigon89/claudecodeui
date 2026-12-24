@@ -16,6 +16,9 @@ const rows: Row[] = [
   // user
   ['GET', '/api/user/preferences', {}, {}, allow],
   ['PATCH', '/api/user/preferences', {}, {}, allow],
+  ['GET', '/api/user/git-config', {}, {}, allow],
+  ['POST', '/api/user/git-config', {}, {}, deny],
+  ['POST', '/api/user/Git-Config/', {}, {}, deny],
   // settings
   ['GET', '/api/settings/notification-preferences', {}, {}, allow],
   ['PUT', '/api/settings/notification-preferences', {}, {}, allow],
@@ -56,6 +59,7 @@ const rows: Row[] = [
   ['POST', '/api/git/delete-untracked', {}, { project: 'p1' }, deny],
   ['POST', '/api/git/delete-branch', {}, { project: 'p1' }, deny],
   ['POST', '/api/git/revert-local-commit', {}, { project: 'p1' }, deny],
+  ['POST', '/api/git/generate-commit-message', {}, { project: 'p1' }, deny],
   // Express routes ignore case and a trailing slash, so the deny rules must too.
   ['POST', '/api/git/Discard/', {}, { project: 'p1' }, deny],
   ['DELETE', '/API/File-Tree/Projects/p1/Files/', {}, {}, deny],
@@ -117,7 +121,9 @@ const rows: Row[] = [
   // scheduled messages
   ['DELETE', '/api/scheduled-messages/m1', {}, {}, allow],
   ['GET', '/api/scheduled-messages', { sessionId: 's1' }, {}, session],
-  ['GET', '/api/scheduled-messages', {}, {}, deny],
+  // Without a session the route lists only the caller's own pending messages.
+  ['GET', '/api/scheduled-messages', {}, {}, allow],
+  ['GET', '/api/scheduled-messages', { sessionId: ['s1', 's2'] }, {}, deny],
   ['POST', '/api/scheduled-messages', {}, { sessionId: 's1' }, session],
   ['POST', '/api/scheduled-messages', {}, undefined, deny],
   // everything else

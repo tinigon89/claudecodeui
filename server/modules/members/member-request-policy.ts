@@ -64,6 +64,11 @@ function decodeSegment(segment: string | undefined): string {
 
 const isRead = (method: string) => method === 'GET';
 
+function classifyUser({ method, route }: AreaRequest): MemberRequestDecision {
+  // Writing it changes the git identity of the whole machine.
+  return allowOrDeny(!(method === 'POST' && route.length === 1 && route[0] === 'git-config'));
+}
+
 function classifySettings({ method, route }: AreaRequest): MemberRequestDecision {
   if (route.length === 1 && route[0] === 'notification-preferences') {
     return allowOrDeny(method === 'GET' || method === 'PUT');
@@ -99,10 +104,18 @@ function classifyProjects({ method, route, raw }: AreaRequest): MemberRequestDec
   return deny;
 }
 
-const DESTRUCTIVE_GIT_ROUTES = new Set(['discard', 'delete-untracked', 'delete-branch', 'revert-local-commit']);
+// The first four destroy work. The last runs an agent in the project with every
+// permission check skipped, which is outside what a member's own sessions may do.
+const DENIED_GIT_ROUTES = new Set([
+  'discard',
+  'delete-untracked',
+  'delete-branch',
+  'revert-local-commit',
+  'generate-commit-message',
+]);
 
 function classifyGit({ method, route, query, body }: AreaRequest): MemberRequestDecision {
-  if (method === 'POST' && route.length === 1 && DESTRUCTIVE_GIT_ROUTES.has(route[0])) {
+  if (method === 'POST' && route.length === 1 && DENIED_GIT_ROUTES.has(route[0])) {
     return deny;
   }
   // Routes read one of the two; if they disagree, the checked id might not be the used one.
@@ -195,7 +208,8 @@ function classifyScheduledMessages({ method, route, query, body }: AreaRequest):
     return allowOrDeny(method === 'DELETE');
   }
   if (route.length === 0 && method === 'GET') {
-    return needsSession(query.sessionId);
+    // Without a session the route lists only the caller's own pending messages.
+    return query.sessionId === undefined ? allow : needsSession(query.sessionId);
   }
   if (route.length === 0 && method === 'POST') {
     return needsSession(body.sessionId);
@@ -205,7 +219,7 @@ function classifyScheduledMessages({ method, route, query, body }: AreaRequest):
 
 /** The member policy, one rule per `/api/<area>`. An area that is not here is refused. */
 const AREA_RULES = new Map<string, (request: AreaRequest) => MemberRequestDecision>([
-  ['user', () => allow],
+  ['user', classifyUser],
   ['notifications', () => allow],
   ['voice', () => allow],
   ['assets', () => allow],
