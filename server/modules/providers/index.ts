@@ -31,3 +31,7 @@ export {
   MAX_SIDE_QUESTIONS_PER_SESSION,
   sideQuestionsService,
 } from './services/side-questions.service.js';
+
+// readClaudeCliSessionStatus: used by the assistant module to tell a terminal
+// session that finished from one that stopped to ask something.
+export { readClaudeCliSessionStatus } from './services/claude-cli-liveness.service.js';

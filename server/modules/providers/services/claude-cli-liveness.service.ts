@@ -13,6 +13,9 @@ type LiveClaudeCliSession = {
   startedAt: number;
 };
 
+/** What the registry says about a process that is still alive. */
+type ClaudeCliRecord = LiveClaudeCliSession & { status: unknown };
+
 /**
  * Claude Code keeps one file per running session here, named `<pid>.json`.
  * The directory belongs to the CLI, not to CloudCLI: it is only ever read.
@@ -63,8 +66,8 @@ async function isRecordedProcessAlive(pid: number, procStart: unknown): Promise<
   }
 }
 
-/** Reads one registry file, returning null for anything that is not a live busy session. */
-async function readLiveBusySession(filePath: string): Promise<LiveClaudeCliSession | null> {
+/** Reads one registry file, returning null for anything that is not a live session. */
+async function readLiveRecord(filePath: string): Promise<ClaudeCliRecord | null> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await fsp.readFile(filePath, 'utf8'));
@@ -81,7 +84,7 @@ async function readLiveBusySession(filePath: string): Promise<LiveClaudeCliSessi
 
   const providerSessionId = typeof record.sessionId === 'string' ? record.sessionId : '';
   const pid = typeof record.pid === 'number' ? record.pid : NaN;
-  if (!providerSessionId || !Number.isInteger(pid) || pid <= 0 || record.status !== 'busy') {
+  if (!providerSessionId || !Number.isInteger(pid) || pid <= 0) {
     return null;
   }
 
@@ -90,7 +93,25 @@ async function readLiveBusySession(filePath: string): Promise<LiveClaudeCliSessi
   }
 
   const startedAt = typeof record.startedAt === 'number' ? record.startedAt : Date.now();
-  return { providerSessionId, startedAt };
+  return { providerSessionId, startedAt, status: record.status };
+}
+
+/** Every live CLI session in the registry, whatever it is doing. */
+async function listLiveRecords(): Promise<ClaudeCliRecord[]> {
+  let entries: string[];
+  try {
+    entries = await fsp.readdir(registryDirectory());
+  } catch {
+    // No registry directory at all is the normal case for an install that has
+    // never run the CLI, and an unreadable one is not worth failing a poll for.
+    return [];
+  }
+
+  const registryFiles = entries.filter((entry) => entry.endsWith('.json')).slice(0, MAX_REGISTRY_FILES);
+  const records = await Promise.all(
+    registryFiles.map((entry) => readLiveRecord(path.join(registryDirectory(), entry))),
+  );
+  return records.filter((record): record is ClaudeCliRecord => record !== null);
 }
 
 /**
@@ -103,19 +124,26 @@ async function readLiveBusySession(filePath: string): Promise<LiveClaudeCliSessi
  * is recomputed on every read instead of being cached or persisted.
  */
 export async function listBusyClaudeCliSessions(): Promise<LiveClaudeCliSession[]> {
-  let entries: string[];
-  try {
-    entries = await fsp.readdir(registryDirectory());
-  } catch {
-    // No registry directory at all is the normal case for an install that has
-    // never run the CLI, and an unreadable one is not worth failing a poll for.
-    return [];
-  }
+  return (await listLiveRecords())
+    .filter((record) => record.status === 'busy')
+    .map(({ providerSessionId, startedAt }) => ({ providerSessionId, startedAt }));
+}
 
-  const registryFiles = entries.filter((entry) => entry.endsWith('.json')).slice(0, MAX_REGISTRY_FILES);
-  const sessions = await Promise.all(
-    registryFiles.map((entry) => readLiveBusySession(path.join(registryDirectory(), entry))),
-  );
+/**
+ * What one Claude CLI session is doing, by Claude's own session id. Used by the
+ * Assistant module to tell a session that finished from one that only left the
+ * `busy` list, for example to ask for approval: that is `other`. `gone` means
+ * no live process holds the session.
+ */
+export async function readClaudeCliSessionStatus(
+  providerSessionId: string,
+): Promise<'busy' | 'idle' | 'other' | 'gone'> {
+  const statuses = (await listLiveRecords())
+    .filter((record) => record.providerSessionId === providerSessionId)
+    .map((record) => record.status);
 
-  return sessions.filter((session): session is LiveClaudeCliSession => session !== null);
+  // The same session can be open in two terminals; the busiest one decides.
+  if (statuses.includes('busy')) return 'busy';
+  if (statuses.some((status) => status !== 'idle')) return 'other';
+  return statuses.length > 0 ? 'idle' : 'gone';
 }
