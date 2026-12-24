@@ -1993,8 +1993,20 @@ export type AssistantDevice = {
   audioReady: boolean;
 };
 
-/** Everything `/assistant-ws` pushes to a client, always sent whole. */
-export type AssistantState = { board: AssistantBoard; devices: AssistantDevice[]; voiceEnabled: boolean };
+/** One voice the local voice server can read with. `id` is plain ASCII, so it fits a header. */
+export type AssistantVoice = { id: string; name: string; description: string; isDefault: boolean };
+
+/**
+ * Everything `/assistant-ws` pushes to a client, always sent whole. `voices` is
+ * empty while no voice server answers; `voice` is null until the user chose one.
+ */
+export type AssistantState = {
+  board: AssistantBoard;
+  devices: AssistantDevice[];
+  voiceEnabled: boolean;
+  voices: AssistantVoice[];
+  voice: string | null;
+};
 
 /**
  * What one open tab says about itself on `/assistant-ws`. The first one
@@ -2018,10 +2030,12 @@ export type AssistantCommand =
   | { type: 'set-voice-enabled'; enabled: boolean }
   | { type: 'set-device-selected'; deviceId: string; selected: boolean }
   | { type: 'rename-device'; deviceId: string; name: string }
-  | { type: 'read-summary' };
+  | { type: 'read-summary' }
+  | { type: 'set-voice'; voice: string }
+  | { type: 'preview-voice'; voice: string };
 
 /** A server message on `/assistant-ws`. `speak` goes only to tabs that must say it. */
 export type AssistantFrame =
   | { type: 'state'; state: AssistantState }
-  | { type: 'speak'; text: string };
+  | { type: 'speak'; text: string; voice: string | null };
 // ---------------------------

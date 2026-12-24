@@ -13,12 +13,16 @@ type VoiceServiceDependencies = {
     sttModel: string;
     ttsModel: string;
     ttsVoice: string;
+    /** A separate speech backend; empty or absent: `baseUrl` does both. */
+    ttsBaseUrl?: string;
   };
+  /** The voice chosen for the assistant. Only the separate speech backend knows its names. */
+  readChosenVoice?(): string | null;
   timeoutMs: number;
   fetchBackend(url: string, options: RequestInit): Promise<Response>;
 };
 
-type ResolvedVoiceConfig = VoiceServiceDependencies['defaults'] & {
+type ResolvedVoiceConfig = Omit<VoiceServiceDependencies['defaults'], 'ttsBaseUrl'> & {
   ttsFormat: string;
 };
 
@@ -33,6 +37,24 @@ function resolveVoiceConfig(
     ttsModel: overrides.ttsModel || defaults.ttsModel,
     ttsVoice: overrides.ttsVoice || defaults.ttsVoice,
     ttsFormat: overrides.ttsFormat?.trim() ?? '',
+  };
+}
+
+/** Speech goes to its own backend when there is one, without the other backend's key. */
+function resolveSpeechConfig(
+  dependencies: VoiceServiceDependencies,
+  overrides: VoiceRequestOverrides,
+): ResolvedVoiceConfig {
+  const config = resolveVoiceConfig(dependencies.defaults, overrides);
+  const { ttsBaseUrl } = dependencies.defaults;
+  if (!ttsBaseUrl) {
+    return config;
+  }
+  return {
+    ...config,
+    baseUrl: ttsBaseUrl,
+    apiKey: '',
+    ttsVoice: overrides.ttsVoice || dependencies.readChosenVoice?.() || dependencies.defaults.ttsVoice,
   };
 }
 
@@ -153,7 +175,7 @@ export function createVoiceService(dependencies: VoiceServiceDependencies): Voic
     },
 
     async synthesizeSpeech(input) {
-      const config = resolveVoiceConfig(dependencies.defaults, input.overrides);
+      const config = resolveSpeechConfig(dependencies, input.overrides);
       const configurationFailure = validateConfiguredBackend(config);
       if (configurationFailure) {
         return configurationFailure;

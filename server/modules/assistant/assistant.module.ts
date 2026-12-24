@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -6,6 +7,7 @@ import type { WebSocket } from 'ws';
 import { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
 import { createAssistantMonitor, type MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
 import { askHaiku, createAssistantSummaryService } from '@/modules/assistant/services/assistant-summary.service.js';
+import { createAssistantVoice } from '@/modules/assistant/services/assistant-voice.service.js';
 import { createAssistantService } from '@/modules/assistant/services/assistant.service.js';
 import { handleAssistantConnection } from '@/modules/assistant/websocket/assistant-websocket.service.js';
 import { appConfigDb, assistantDb, sessionsDb } from '@/modules/database/index.js';
@@ -14,6 +16,8 @@ import { chatRunRegistry, onRunSettled, type ProviderRuntimeGateway } from '@/mo
 import type { AnyRecord, AssistantSessionRef } from '@/shared/types.js';
 
 const POLL_INTERVAL_MS = 3000;
+const VOICES_INTERVAL_MS = 10_000;
+const VOICES_TIMEOUT_MS = 3000;
 const ANNOUNCE_WINDOW_MS = 10_000;
 const SUMMARY_TIMEOUT_MS = 15_000;
 /** Enough to reach past the tool calls that can follow the last text. */
@@ -72,6 +76,22 @@ async function isStillOpenElsewhere(sessionId: string): Promise<boolean> {
   return status === 'busy' || status === 'other';
 }
 
+/** Runs without a window. If CloudCLI is killed it lives on, and the next start uses it as it is. */
+function spawnVoiceServer(executable: string) {
+  const child = spawn(executable, [], { stdio: 'ignore', windowsHide: true });
+  return {
+    onExit(listener: () => void) {
+      child.once('exit', listener);
+      // A missing or blocked executable reports only this.
+      child.once('error', (error) => {
+        console.warn('[Assistant] The voice server did not start', { executable, error: error.message });
+        listener();
+      });
+    },
+    kill: () => { child.kill(); },
+  };
+}
+
 /**
  * Used by the server entrypoint: connects the assistant's services to the
  * database, the provider runtimes and the chat runs. `start` begins watching;
@@ -103,6 +123,19 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
 
   const { summarize } = createAssistantSummaryService({ readLastReply, askModel: askHaiku, timeoutMs: SUMMARY_TIMEOUT_MS });
 
+  const voice = createAssistantVoice({
+    executable: process.env.ASSISTANT_VOICE_SERVER || null,
+    baseUrl: process.env.VOICE_TTS_API_BASE_URL?.replace(/\/$/, '') || null,
+    spawn: spawnVoiceServer,
+    fetchJson: async (url) => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(VOICES_TIMEOUT_MS) });
+      if (!response.ok) throw new Error(`The voice server answered ${response.status}`);
+      return response.json();
+    },
+    config: appConfigDb,
+    now: Date.now,
+  });
+
   const service = createAssistantService({
     snapshot: monitor.snapshot,
     listPendingApprovals,
@@ -111,11 +144,13 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     describe,
     store: assistantDb,
     devices: createAssistantDevices({ store: assistantDb, config: appConfigDb, now: Date.now }),
+    voice,
     now: Date.now,
     announceWindowMs: ANNOUNCE_WINDOW_MS,
   });
 
   let timer: ReturnType<typeof setInterval> | null = null;
+  let voicesTimer: ReturnType<typeof setInterval> | null = null;
   let stopListening: (() => void) | null = null;
 
   return {
@@ -128,12 +163,18 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
       stopListening = onRunSettled((sessionId) => { void monitor.settle(sessionId); });
       timer = setInterval(() => { void monitor.tick(); }, POLL_INTERVAL_MS);
       timer.unref();
+      voice.start();
+      voicesTimer = setInterval(() => { void service.refreshVoices(); }, VOICES_INTERVAL_MS);
+      voicesTimer.unref();
       void monitor.tick();
     },
 
     stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      if (voicesTimer) clearInterval(voicesTimer);
+      voicesTimer = null;
+      voice.stop();
       stopListening?.();
       stopListening = null;
       service.stop();

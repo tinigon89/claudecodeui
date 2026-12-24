@@ -52,6 +52,47 @@ test('transcribes with injected fetch and request-level credential/model overrid
   assert.equal((requestedOptions.body as FormData).get('model'), 'custom-whisper');
 });
 
+test('speech goes to the speech backend and transcription to the other one', async () => {
+  const requests: Array<{ url: string; authorization?: string; voice?: string }> = [];
+  const service = createVoiceService({
+    defaults: { ...defaults, ttsBaseUrl: 'http://127.0.0.1:8766/v1' },
+    readChosenVoice: () => 'mai-anh',
+    timeoutMs: 1_000,
+    fetchBackend: async (url, options) => {
+      const voice = typeof options.body === 'string' ? JSON.parse(options.body).voice as string : undefined;
+      requests.push({ url, authorization: (options.headers as Record<string, string>).Authorization, voice });
+      return new Response('{"text":"chào"}', { status: 200 });
+    },
+  });
+
+  await service.synthesizeSpeech({ text: 'Chào', overrides: {} });
+  await service.synthesizeSpeech({ text: 'Chào', overrides: { ttsVoice: 'truc-ly' } });
+  await service.transcribe({ audio: { bytes: Buffer.from('a'), mimeType: 'audio/webm', fileName: 'a.webm' }, overrides: {} });
+
+  assert.deepEqual(requests, [
+    // The key belongs to the other backend and is not handed to this one.
+    { url: 'http://127.0.0.1:8766/v1/audio/speech', authorization: undefined, voice: 'mai-anh' },
+    { url: 'http://127.0.0.1:8766/v1/audio/speech', authorization: undefined, voice: 'truc-ly' },
+    { url: 'https://voice.example/v1/audio/transcriptions', authorization: 'Bearer server-key', voice: undefined },
+  ]);
+});
+
+test('without VOICE_TTS_API_BASE_URL both use VOICE_API_BASE_URL', async () => {
+  const requests: Array<[string, unknown]> = [];
+  const service = createVoiceService({
+    defaults: { ...defaults, ttsBaseUrl: '' },
+    // The assistant's voice names mean nothing to another backend.
+    readChosenVoice: () => 'mai-anh',
+    timeoutMs: 1_000,
+    fetchBackend: async (url, options) => {
+      requests.push([url, JSON.parse(String(options.body)).voice]);
+      return new Response('audio', { status: 200 });
+    },
+  });
+  await service.synthesizeSpeech({ text: 'Read this', overrides: {} });
+  assert.deepEqual(requests, [['https://voice.example/v1/audio/speech', 'alloy']]);
+});
+
 test('forwards the explicit TTS format and maps backend authentication failures', async () => {
   let requestBody = '';
   const service = createVoiceService({

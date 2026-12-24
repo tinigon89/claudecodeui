@@ -5,6 +5,7 @@ import {
 } from '@/modules/assistant/services/assistant-announcer.service.js';
 import type { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
 import type { createAssistantMonitor, MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
+import type { createAssistantVoice } from '@/modules/assistant/services/assistant-voice.service.js';
 import type { assistantDb } from '@/modules/database/index.js';
 import type {
   AnyRecord,
@@ -16,6 +17,7 @@ import type {
   AssistantOutcome,
   AssistantSessionRef,
   AssistantState,
+  AssistantVoice,
 } from '@/shared/types.js';
 
 /** These need an answer, not a yes or no, so the board only opens the session. */
@@ -24,6 +26,7 @@ const TOOLS_NEEDING_AN_ANSWER = new Set(['AskUserQuestion', 'ExitPlanMode', 'Mcp
 const MAX_DETAIL_CHARS = 2000;
 const PUSH_DELAY_MS = 100;
 const MAX_SUMMARY_ITEMS = 10;
+const PREVIEW_TEXT = 'Xin chào, mình là trợ lý của bạn.';
 
 const prefixLines = (prefix: string, text: string) => text.split('\n').map((line) => `${prefix} ${line}`).join('\n');
 
@@ -69,12 +72,14 @@ export function createAssistantService(deps: {
   describe(sessionId: string): AssistantSessionRef | null;
   store: Pick<typeof assistantDb, 'recordFinished' | 'setSummary' | 'listUnseen' | 'markSeen'>;
   devices: ReturnType<typeof createAssistantDevices>;
+  voice: Pick<ReturnType<typeof createAssistantVoice>, 'listVoices' | 'current' | 'select'>;
   now(): number;
   announceWindowMs: number;
 }) {
   const clients = new Map<string, { send(frame: AssistantFrame): void; greeted: boolean }>();
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPushed = '';
+  let voices: AssistantVoice[] = [];
 
   const listWaiting = (): AssistantApprovalItem[] => deps.snapshot().waiting.flatMap((request) => {
     const session = deps.describe(request.sessionId);
@@ -120,6 +125,8 @@ export function createAssistantService(deps: {
     board: readBoard(),
     devices: deps.devices.list(),
     voiceEnabled: deps.devices.isVoiceEnabled(),
+    voices,
+    voice: deps.voice.current(),
   });
 
   /** Pushes soon rather than now, so a burst of changes is one frame. */
@@ -158,10 +165,18 @@ export function createAssistantService(deps: {
     isStillNews,
     speak(text) {
       for (const connectionId of deps.devices.pickSpeakers()) {
-        clients.get(connectionId)?.send({ type: 'speak', text });
+        clients.get(connectionId)?.send({ type: 'speak', text, voice: deps.voice.current() });
       }
     },
   });
+
+  /** Asked now and then, because the voice server starts and stops on its own time. */
+  const refreshVoices = async (): Promise<void> => {
+    if (clients.size > 0) {
+      voices = await deps.voice.listVoices();
+      pushState();
+    }
+  };
 
   const summarizeAndAnnounce = async (session: AssistantSessionRef, outcome: AssistantOutcome, finishedAt: number) => {
     const result = await deps.summarize(session.sessionId);
@@ -213,6 +228,7 @@ export function createAssistantService(deps: {
     },
 
     handleMonitorChange: pushState,
+    refreshVoices,
 
     /** Adds a tab. It gets its first state with its first presence, sent right after this. */
     register(connectionId: string, send: (frame: AssistantFrame) => void): void {
@@ -235,6 +251,7 @@ export function createAssistantService(deps: {
           if (!client.greeted) {
             client.greeted = true;
             client.send({ type: 'state', state: readState() });
+            void refreshVoices();
           }
           break;
         }
@@ -256,7 +273,13 @@ export function createAssistantService(deps: {
           deps.devices.rename(command.deviceId, command.name);
           break;
         case 'read-summary':
-          client.send({ type: 'speak', text: readSummaryText() });
+          client.send({ type: 'speak', text: readSummaryText(), voice: deps.voice.current() });
+          return;
+        case 'set-voice':
+          void deps.voice.select(command.voice).then(pushState);
+          return;
+        case 'preview-voice':
+          client.send({ type: 'speak', text: PREVIEW_TEXT, voice: command.voice });
           return;
       }
       pushState();

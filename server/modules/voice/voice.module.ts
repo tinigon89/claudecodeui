@@ -1,5 +1,8 @@
 import multer from 'multer';
 
+import { appConfigDb } from '@/modules/database/index.js';
+import { ASSISTANT_VOICE_CONFIG_KEY } from '@/shared/utils.js';
+
 import { createVoiceRouter } from './voice.routes.js';
 import { createVoiceService } from './voice.service.js';
 
@@ -18,7 +21,9 @@ const voiceService = createVoiceService({
     sttModel: process.env.VOICE_STT_MODEL || 'whisper-1',
     ttsModel: process.env.VOICE_TTS_MODEL || 'tts-1',
     ttsVoice: process.env.VOICE_TTS_VOICE || 'alloy',
+    ttsBaseUrl: (process.env.VOICE_TTS_API_BASE_URL || '').replace(/\/$/, ''),
   },
+  readChosenVoice: () => appConfigDb.get(ASSISTANT_VOICE_CONFIG_KEY),
   timeoutMs: voiceTimeoutMs,
   fetchBackend: async (url, options) => {
     const abortController = new AbortController();

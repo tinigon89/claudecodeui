@@ -1737,3 +1737,13 @@ export const formatBedrockGeography = (profileId: string, vendor: string): strin
   const geography = profileId.slice(0, vendorIndex);
   return geography === 'global' ? 'Global' : geography.toUpperCase();
 };
+
+// ---------------------------
+//----------------- ASSISTANT VOICE ------------
+/**
+ * The `app_config` key holding the id of the voice the user chose for spoken
+ * reports. The Assistant module writes it; the Voice module reads it so that
+ * reading a chat message aloud uses the same voice.
+ */
+export const ASSISTANT_VOICE_CONFIG_KEY = 'assistant_voice_name';
+// ---------------------------

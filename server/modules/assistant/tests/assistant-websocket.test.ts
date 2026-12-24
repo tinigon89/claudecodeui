@@ -18,7 +18,7 @@ function connect() {
     close() { this.closed = true; },
   });
   handleAssistantConnection(socket as never, {
-    register: (_id, send) => { calls.push('register'); send({ type: 'speak', text: 'chào' }); },
+    register: (_id, send) => { calls.push('register'); send({ type: 'speak', text: 'chào', voice: null }); },
     receive: (_id, command) => { calls.push(command.type); received.push(command); },
     disconnect: () => { calls.push('disconnect'); },
   });
@@ -35,7 +35,7 @@ test('the first presence registers the tab, later ones only update it', () => {
   say(presence);
   say({ ...presence, viewingSessionId: 's1' });
   assert.deepEqual(calls, ['register', 'presence', 'presence']);
-  assert.deepEqual(socket.sent, ['{"type":"speak","text":"chào"}']);
+  assert.deepEqual(socket.sent, ['{"type":"speak","text":"chào","voice":null}']);
   const { type: _type, ...fields } = presence;
   assert.deepEqual(received[0], { type: 'presence', presence: fields });
 });
@@ -55,6 +55,7 @@ test('malformed messages are ignored and keep the connection', () => {
     { ...presence, deviceId: '' }, { ...presence, deviceId: 'x'.repeat(101) }, { ...presence, visible: 'yes' }, { ...presence, viewingSessionId: 5 },
     { type: 'mark-seen', sessionId: 5 }, { type: 'resolve-approval', requestId: 'r1', allow: 'true' }, { type: 'resolve-approval', allow: true },
     { type: 'set-voice-enabled' }, { type: 'set-device-selected', deviceId: 'd1' }, { type: 'rename-device', deviceId: 'd1', name: 5 },
+    { type: 'set-voice' }, { type: 'set-voice', voice: 'mai anh\n' }, { type: 'preview-voice', voice: 'Mai Anh' },
   ]) {
     say(bad);
   }
@@ -72,6 +73,7 @@ test('every command reaches the service typed', () => {
     { type: 'set-device-selected', deviceId: 'd1', selected: true },
     { type: 'rename-device', deviceId: 'd1', name: 'PC' },
     { type: 'read-summary' },
+    { type: 'set-voice', voice: 'mai-anh' }, { type: 'preview-voice', voice: 'truc-ly' },
   ];
   for (const command of commands) say({ ...command, extra: 'dropped' });
   assert.deepEqual(received.slice(1), commands);

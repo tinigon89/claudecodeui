@@ -11,6 +11,8 @@ const MAX_NAME_CHARS = 200;
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_CHARS;
 const isName = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_NAME_CHARS;
+/** Voice ids travel on in a request header. */
+const isVoiceId = (value: unknown): value is string => isId(value) && /^[a-z0-9-]+$/.test(value);
 const isFlag = (value: unknown): value is boolean => typeof value === 'boolean';
 
 /** Null for anything that is not a complete, correctly typed command. */
@@ -50,6 +52,9 @@ function parseCommand(raw: string): AssistantCommand | null {
         : null;
     case 'read-summary':
       return { type: 'read-summary' };
+    case 'set-voice':
+    case 'preview-voice':
+      return isVoiceId(data.voice) ? { type: data.type, voice: data.voice } : null;
     default:
       return null;
   }

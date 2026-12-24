@@ -3,9 +3,9 @@ import test, { type TestContext } from 'node:test';
 
 import type { MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
 import { createAssistantService } from '@/modules/assistant/services/assistant.service.js';
-import type { AssistantOutcome, AssistantPresence, AssistantState } from '@/shared/types.js';
+import type { AssistantOutcome, AssistantPresence, AssistantState, AssistantVoice } from '@/shared/types.js';
 
-type Frame = { type: 'state'; state: AssistantState } | { type: 'speak'; text: string };
+type Frame = { type: 'state'; state: AssistantState } | { type: 'speak'; text: string; voice: string | null };
 type Row = { sessionId: string; outcome: AssistantOutcome; summary: string | null; finishedAt: number; seen: boolean };
 
 /** The service with a scripted monitor, summary, runtime and database around it. */
@@ -18,6 +18,7 @@ function createWorld(t: TestContext) {
   const summaries = new Map<string, (value: { summary: string; needsAttention: boolean } | null) => void>();
   const viewed = new Set<string>();
   let speakers: string[] = ['c1'];
+  const voices = { listed: [] as AssistantVoice[], chosen: null as string | null };
   let clock = 100;
 
   const service = createAssistantService({
@@ -55,6 +56,15 @@ function createWorld(t: TestContext) {
       isVoiceEnabled: () => true,
       setVoiceEnabled: () => {},
     },
+    voice: {
+      listVoices: async () => voices.listed,
+      current: () => voices.chosen,
+      select: async (id) => {
+        const isKnown = voices.listed.some((voice) => voice.id === id);
+        if (isKnown) voices.chosen = id;
+        return isKnown;
+      },
+    },
     now: () => (clock += 1),
     announceWindowMs: 10_000,
   });
@@ -70,7 +80,7 @@ function createWorld(t: TestContext) {
   const flushPromises = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
   return {
-    service, pending, running, resolved, viewed, frames, connect,
+    service, pending, running, resolved, viewed, frames, connect, voices, flushPromises,
     setSpeakers: (ids: string[]) => { speakers = ids; },
     tick: (ms: number) => { t.mock.timers.tick(ms); },
     summarize: async (sessionId: string, value: { summary: string; needsAttention: boolean } | null) => {
@@ -78,6 +88,10 @@ function createWorld(t: TestContext) {
       await flushPromises();
     },
     summaryAsked: (sessionId: string) => summaries.has(sessionId),
+    state: (id = 'c1') => {
+      t.mock.timers.tick(100);
+      return frames.get(id)!.flatMap((frame) => (frame.type === 'state' ? [frame.state] : [])).at(-1)!;
+    },
     /** The newest board the client holds, after the push delay. */
     board: (id = 'c1') => {
       t.mock.timers.tick(100);
@@ -290,4 +304,44 @@ test('changes within 100 ms are one push, and no change is no push', (t) => {
   world.service.handleMonitorChange();
   world.tick(100);
   assert.equal(states(), before + 1);
+});
+
+const maiAnh: AssistantVoice = { id: 'mai-anh', name: 'Mai Anh', description: 'Nữ · Bắc', isDefault: false };
+
+test('a speak frame carries the chosen voice', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.voices.listed = [maiAnh];
+  world.service.receive('c1', { type: 'set-voice', voice: 'mai-anh' });
+  await world.flushPromises();
+  world.service.receive('c1', { type: 'read-summary' });
+  assert.deepEqual(world.frames.get('c1')!.filter((frame) => frame.type === 'speak'), [
+    { type: 'speak', text: 'Không có gì mới.', voice: 'mai-anh' },
+  ]);
+  assert.equal(world.state().voice, 'mai-anh');
+});
+
+test('preview-voice speaks only to the tab that asked, and does not change the choice', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.connect('c2');
+  world.service.receive('c2', { type: 'preview-voice', voice: 'mai-anh' });
+  assert.deepEqual(world.frames.get('c2')!.filter((frame) => frame.type === 'speak'), [
+    { type: 'speak', text: 'Xin chào, mình là trợ lý của bạn.', voice: 'mai-anh' },
+  ]);
+  assert.deepEqual(world.spoken('c1'), []);
+  assert.equal(world.state().voice, null);
+});
+
+test('the voice list appears when the voice server is up, and goes when it is not', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  await world.flushPromises();
+  assert.deepEqual(world.state().voices, []);
+  world.voices.listed = [maiAnh];
+  await world.service.refreshVoices();
+  assert.deepEqual(world.state().voices, [maiAnh]);
+  world.voices.listed = [];
+  await world.service.refreshVoices();
+  assert.deepEqual(world.state().voices, []);
 });
