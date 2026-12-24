@@ -69,6 +69,11 @@ function classifyUser({ method, route }: AreaRequest): MemberRequestDecision {
   return allowOrDeny(!(method === 'POST' && route.length === 1 && route[0] === 'git-config'));
 }
 
+// The rest of the members API is administration, which stays with the owner.
+function classifyMembers({ method, route }: AreaRequest): MemberRequestDecision {
+  return allowOrDeny(method === 'PUT' && route.join('/') === 'me/password');
+}
+
 function classifySettings({ method, route }: AreaRequest): MemberRequestDecision {
   if (route.length === 1 && route[0] === 'notification-preferences') {
     return allowOrDeny(method === 'GET' || method === 'PUT');
@@ -220,6 +225,7 @@ function classifyScheduledMessages({ method, route, query, body }: AreaRequest):
 /** The member policy, one rule per `/api/<area>`. An area that is not here is refused. */
 const AREA_RULES = new Map<string, (request: AreaRequest) => MemberRequestDecision>([
   ['user', classifyUser],
+  ['members', classifyMembers],
   ['notifications', () => allow],
   ['voice', () => allow],
   ['assets', () => allow],

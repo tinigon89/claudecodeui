@@ -11,6 +11,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -252,6 +253,68 @@ export function errorMessage(error: unknown): string {
     return error.message;
   }
   return String(error ?? 'The side question failed for an unknown reason.');
+}
+
+// ---------------------------
+//----------------- ACCOUNT CREDENTIAL UTILITIES ------------
+type BcryptAdapter = {
+  hash(password: string, saltRounds: number): Promise<string>;
+  compare(password: string, passwordHash: string): Promise<boolean>;
+};
+
+// bcrypt ships no TypeScript declarations here, and is a native module, so its
+// surface is narrowed and it is loaded only when a password is actually handled.
+function loadBcrypt(): BcryptAdapter {
+  return createRequire(import.meta.url)('bcrypt') as BcryptAdapter;
+}
+
+/**
+ * Hashes an account password for `users.password_hash`. Every account must be
+ * hashed through this so Auth sign-in and Members administration stay
+ * compatible. Check the length with `isPasswordLongEnough` first.
+ */
+export function hashPassword(password: string): Promise<string> {
+  return loadBcrypt().hash(password, 12);
+}
+
+/** True when the plaintext password matches a hash made by `hashPassword`. */
+export function comparePassword(password: string, passwordHash: string): Promise<boolean> {
+  return loadBcrypt().compare(password, passwordHash);
+}
+
+/**
+ * The username length rule for new accounts (owner registration and member
+ * creation). Existing accounts are not re-checked at sign-in.
+ */
+export function isUsernameLongEnough(username: string): boolean {
+  return username.length >= 3;
+}
+
+/** The password length rule for every place a password is set, never at sign-in. */
+export function isPasswordLongEnough(password: string): boolean {
+  return password.length >= 6;
+}
+
+/**
+ * The 400 answer for input failing `isUsernameLongEnough` or
+ * `isPasswordLongEnough`, so both rules read the same wherever they apply.
+ */
+export function createCredentialsTooShortError(): AppError {
+  return new AppError(
+    'Username must be at least 3 characters, password at least 6 characters',
+    { code: 'AUTH_CREDENTIALS_TOO_SHORT', statusCode: 400 },
+  );
+}
+
+/**
+ * True when a database write failed on a UNIQUE constraint, such as a taken
+ * username. Other constraint failures are not matched.
+ */
+export function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && error.code === 'SQLITE_CONSTRAINT_UNIQUE';
 }
 
 // ---------------------------

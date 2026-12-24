@@ -132,6 +132,11 @@ const rows: Row[] = [
   ['GET', '/api/browser-use/sessions', {}, {}, deny],
   ['GET', '/api/worktrees', {}, {}, deny],
   ['GET', '/api/members', {}, {}, deny],
+  ['PUT', '/api/members/me/password', {}, {}, allow],
+  ['PUT', '/API/members/Me/Password/', {}, {}, allow],
+  ['POST', '/api/members/me/password', {}, {}, deny],
+  ['PUT', '/api/members/1/password', {}, {}, deny],
+  ['PUT', '/api/members/1/projects', {}, {}, deny],
   ['GET', '/api/unknown', {}, {}, deny],
 ];
 

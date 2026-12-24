@@ -5,3 +5,5 @@ export { classifyMemberRequest } from './member-request-policy.js';
 export type { MemberRequestDecision } from './member-request-policy.js';
 // projectAccess: used by list-returning routes, websocket handlers, and member administration to scope members.
 export { projectAccess } from './project-access.service.js';
+// membersRoutes: used by the server entrypoint to mount member administration and own-password change.
+export { membersRoutes } from './members.module.js';

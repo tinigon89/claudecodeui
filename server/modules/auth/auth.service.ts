@@ -1,4 +1,10 @@
-import { AppError } from '@/shared/utils.js';
+import {
+  AppError,
+  createCredentialsTooShortError,
+  isPasswordLongEnough,
+  isUniqueConstraintError,
+  isUsernameLongEnough,
+} from '@/shared/utils.js';
 
 type AuthUser = {
   id: number | bigint;
@@ -28,13 +34,6 @@ function numericUserId(userId: number | bigint): number {
   return Number(userId);
 }
 
-function isUniqueConstraintError(error: unknown): boolean {
-  return typeof error === 'object'
-    && error !== null
-    && 'code' in error
-    && error.code === 'SQLITE_CONSTRAINT_UNIQUE';
-}
-
 /**
  * Creates the Auth application service around explicit persistence, crypto,
  * transaction, and token dependencies.
@@ -58,11 +57,8 @@ export function createAuthService(dependencies: AuthDependencies) {
           statusCode: 400,
         });
       }
-      if (username.length < 3 || password.length < 6) {
-        throw new AppError(
-          'Username must be at least 3 characters, password at least 6 characters',
-          { code: 'AUTH_CREDENTIALS_TOO_SHORT', statusCode: 400 },
-        );
+      if (!isUsernameLongEnough(username) || !isPasswordLongEnough(password)) {
+        throw createCredentialsTooShortError();
       }
 
       dependencies.transaction.begin();

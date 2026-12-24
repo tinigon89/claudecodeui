@@ -27,7 +27,7 @@ import {
     authRoutes,
     validateApiKey,
 } from './modules/auth/index.js';
-import { memberGuard } from './modules/members/index.js';
+import { memberGuard, membersRoutes } from './modules/members/index.js';
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
@@ -201,6 +201,9 @@ app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, memberG
 
 // User API Routes (protected)
 app.use('/api/user', authenticateToken, parseAuthenticatedBody, memberGuard, userRoutes);
+
+// Member accounts and their shared projects (admin), plus own-password change (protected)
+app.use('/api/members', authenticateToken, parseAuthenticatedBody, memberGuard, membersRoutes);
 
 // Plugins API Routes (protected)
 app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, memberGuard, pluginsRoutes);
