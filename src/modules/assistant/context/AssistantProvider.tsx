@@ -13,6 +13,7 @@ import { buildWebSocketUrl } from '@/shared/context/WebSocketContext';
 import { setAssistantVoiceActive } from '@/shared/spokenSessionNames';
 import type { AssistantFrame, AssistantState } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
+import { setAssistantVoice } from '@/shared/voiceConfig';
 
 const RECONNECT_DELAY_MS = 3000;
 
@@ -34,6 +35,8 @@ type AssistantContextType = {
   audioReady: boolean;
   /** Why this device could not read the last report. */
   speechProblem: 'no-voice' | 'blocked' | null;
+  /** Hides the problem until the next report that cannot be read. */
+  dismissSpeechProblem: () => void;
   /** Must be called inside a tap or a key press. */
   enableAudio: () => void;
   /** Without a session: everything on the board. */
@@ -42,6 +45,8 @@ type AssistantContextType = {
   setVoiceEnabled: (enabled: boolean) => void;
   setDeviceSelected: (deviceId: string, selected: boolean) => void;
   renameDevice: (deviceId: string, name: string) => void;
+  /** Only for a device that is not connected; it is listed again when it comes back. */
+  forgetDevice: (deviceId: string) => void;
   readSummary: () => void;
   setVoice: (voice: string) => void;
   previewVoice: (voice: string) => void;
@@ -72,7 +77,7 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
   const [connected, setConnected] = useState(false);
   // The browser gives no way to ask this; it is known only from trying to play.
   const [audioReady, setAudioReady] = useState(false);
-  // Shown on the page, because a device that stays silent looks like one with nothing to report.
+  // Shown on every page, because a device that stays silent looks like one with nothing to report.
   const [speechProblem, setSpeechProblem] = useState<AssistantContextType['speechProblem']>(null);
   // A session left open in front is not being looked at, so its result must still be reported.
   const [attentive, setAttentive] = useState(true);
@@ -185,6 +190,7 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
         }
         if (frame.type === 'state') {
           setState(frame.state);
+          setAssistantVoice(frame.state.voice);
         } else if (frame.type === 'speak') {
           void speak(frame.text, frame.voice);
         }
@@ -268,12 +274,14 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
     deviceId,
     audioReady,
     speechProblem,
+    dismissSpeechProblem: () => setSpeechProblem(null),
     enableAudio: () => void unlock(true),
     markSeen: (sessionId) => send({ type: 'mark-seen', sessionId }),
     resolveApproval: (requestId, allow) => send({ type: 'resolve-approval', requestId, allow }),
     setVoiceEnabled: (enabled) => send({ type: 'set-voice-enabled', enabled }),
     setDeviceSelected: (id, selected) => send({ type: 'set-device-selected', deviceId: id, selected }),
     renameDevice: (id, name) => send({ type: 'rename-device', deviceId: id, name }),
+    forgetDevice: (id) => send({ type: 'forget-device', deviceId: id }),
     readSummary: () => send({ type: 'read-summary' }),
     setVoice: (voice) => send({ type: 'set-voice', voice }),
     previewVoice: (voice) => send({ type: 'preview-voice', voice }),

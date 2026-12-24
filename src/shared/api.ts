@@ -4,7 +4,7 @@ import {
   storeAuthToken,
 } from '@/shared/authToken';
 import { IS_PLATFORM } from '@/shared/utils';
-import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
+import { getAssistantVoice, readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
 // Headers are a plain record rather than the full `HeadersInit` union so the
 // defaults below can be merged with a caller's headers by spreading.
@@ -680,7 +680,7 @@ function voiceDirectUrl(baseUrl: string, path: string): string {
  * drop cached synthesized audio.
  */
 export function voiceConfigSignature(): string {
-  return JSON.stringify(readVoiceConfig());
+  return JSON.stringify([readVoiceConfig(), getAssistantVoice()]);
 }
 
 /**

@@ -25,6 +25,8 @@ vi.mock('@/modules/assistant/utils/vietnameseSpeech', () => speech);
 const setAssistantVoiceActive = vi.fn();
 vi.mock('@/shared/spokenSessionNames', () => ({ setAssistantVoiceActive }));
 
+const { voiceConfigSignature } = await import('@/shared/api');
+
 const { AssistantProvider, useAssistant } = await import('@/modules/assistant/context/AssistantProvider');
 
 class FakeWebSocket {
@@ -201,6 +203,28 @@ test('reports a device without a voice, until it speaks again', async () => {
   speech.speakVietnamese.mockImplementation(async () => 'spoken');
   await socket().serverSends({ type: 'speak', text: 'Hai.', voice: null });
   assert.equal(assistant.speechProblem, null);
+});
+
+test('a speech problem can be dismissed, and a device forgotten', async () => {
+  render(tree(null));
+  socket().serverOpens();
+  speech.speakVietnamese.mockImplementation(async () => 'no-voice');
+  await socket().serverSends({ type: 'speak', text: 'Một.', voice: null });
+  act(() => assistant.dismissSpeechProblem());
+  assert.equal(assistant.speechProblem, null);
+  assistant.forgetDevice('d2');
+  assert.deepEqual(socket().sent.at(-1), { type: 'forget-device', deviceId: 'd2' });
+});
+
+test('choosing another voice makes read-aloud ask for new audio', async () => {
+  render(tree(null));
+  socket().serverOpens();
+  await socket().serverSends({ type: 'state', state: stateWith({ voice: 'hai-dang' }) });
+  const before = voiceConfigSignature();
+  await socket().serverSends({ type: 'state', state: stateWith({ voice: 'hai-dang', voiceEnabled: false }) });
+  assert.equal(voiceConfigSignature(), before);
+  await socket().serverSends({ type: 'state', state: stateWith({ voice: 'truc-ly' }) });
+  assert.notEqual(voiceConfigSignature(), before);
 });
 
 test('a frame it cannot read is ignored', async () => {

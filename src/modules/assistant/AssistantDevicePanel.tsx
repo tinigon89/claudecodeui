@@ -1,4 +1,4 @@
-import { Pencil, Volume2 } from 'lucide-react';
+import { Pencil, Trash2, Volume2 } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -17,7 +17,7 @@ const getDeviceLabel = (device: AssistantDevice, isThisDevice: boolean): string 
 };
 
 function DeviceRow({ device, isThisDevice }: { device: AssistantDevice; isThisDevice: boolean }) {
-  const { connected, setDeviceSelected, renameDevice } = useAssistant();
+  const { connected, setDeviceSelected, renameDevice, forgetDevice } = useAssistant();
   // The name being typed; null while the row only shows it.
   const [draftName, setDraftName] = useState<string | null>(null);
 
@@ -75,6 +75,19 @@ function DeviceRow({ device, isThisDevice }: { device: AssistantDevice; isThisDe
       >
         <Pencil />
       </Button>
+      {!device.connected && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-11 w-11 text-muted-foreground sm:h-9 sm:w-9"
+          aria-label={`Xóa ${device.name}`}
+          title="Xóa"
+          disabled={!connected}
+          onClick={() => forgetDevice(device.deviceId)}
+        >
+          <Trash2 />
+        </Button>
+      )}
     </div>
   );
 }

@@ -14,6 +14,7 @@ const actions = {
   setVoiceEnabled: vi.fn(),
   setDeviceSelected: vi.fn(),
   renameDevice: vi.fn(),
+  forgetDevice: vi.fn(),
   readSummary: vi.fn(),
   setVoice: vi.fn(),
   previewVoice: vi.fn(),
@@ -212,6 +213,16 @@ test('Escape and an empty name leave the device name alone', () => {
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '  ' } });
   fireEvent.submit(screen.getByRole('textbox').closest('form') as HTMLFormElement);
   assert.equal(actions.renameDevice.mock.calls.length, 0);
+});
+
+test('only a device that is not connected can be removed', () => {
+  const { view } = show();
+  press('Xóa Điện thoại');
+  assert.deepEqual(actions.forgetDevice.mock.calls, [['d2']]);
+  assert.equal(screen.queryByRole('button', { name: 'Xóa Máy tính' }), null);
+  view.unmount();
+  show({}, { connected: false });
+  assert.ok(isDisabled('Xóa Điện thoại'));
 });
 
 test('a connected device without sound says so', () => {

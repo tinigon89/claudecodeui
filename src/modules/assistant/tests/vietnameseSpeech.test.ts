@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import { installFakeSpeech } from '@/modules/assistant/tests/fakeSpeech';
+import { installFakeSpeech } from '@/shared/tests/fakeSpeech';
 
 /**
  * A report is read by the AI voice on the user's machine, or by the browser's own
@@ -231,4 +231,10 @@ test('unlocking reports a browser that refuses, and can be tried again', async (
   assert.equal(await unlockVietnameseSpeech(), false);
   heard.audio.refuse = null;
   assert.equal(await unlockVietnameseSpeech(), true);
+});
+
+test('a second tap while the first still unlocks does not undo it', async () => {
+  installFakeSpeech();
+  const { unlockVietnameseSpeech } = await load();
+  assert.deepEqual(await Promise.all([unlockVietnameseSpeech(), unlockVietnameseSpeech()]), [true, true]);
 });

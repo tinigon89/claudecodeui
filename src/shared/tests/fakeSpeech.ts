@@ -38,14 +38,34 @@ export const installFakeSpeech = (options: { browserVoices?: string[]; synthesis
   const revoked: string[] = [];
 
   class FakeAudio extends EventTarget {
-    src = '';
+    private source = '';
+    private loads = 0;
 
     constructor() {
       super();
       elements.push(this);
     }
 
+    get src() {
+      return this.source;
+    }
+
+    set src(url: string) {
+      this.source = url;
+      this.load();
+    }
+
+    load() {
+      this.loads += 1;
+    }
+
     async play() {
+      const { loads } = this;
+      await Promise.resolve();
+      if (loads !== this.loads) {
+        // Browsers give up a play that has not started when something else is loaded.
+        throw Object.assign(new Error('interrupted by a new load'), { name: 'AbortError' });
+      }
       if (audio.refuse) {
         throw Object.assign(new Error(audio.refuse), { name: audio.refuse });
       }

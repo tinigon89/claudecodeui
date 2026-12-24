@@ -218,7 +218,10 @@ export const unlockVietnameseSpeech = async (): Promise<boolean> => {
   }
 
   const element = getAudio();
-  element.src = SILENT_WAV;
+  // Loading it again would cut off the start a tap just before this one asked for.
+  if (element.src !== SILENT_WAV) {
+    element.src = SILENT_WAV;
+  }
   const started = element.play();
   if (typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined') {
     // Phones hold the browser's own voice back in the same way.

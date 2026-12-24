@@ -6,15 +6,17 @@ import { readVoiceConfig, VOICE_CONFIG_SYNC_EVENT } from '@/shared/voiceConfig';
 
 // Voice UI is gated on the `voiceEnabled` UI preference (toggled in Quick Settings /
 // the Settings modal) and a configured voice backend.
-let healthRequest: Promise<boolean> | null = null;
+type VoiceHealth = { transcription: boolean; speech: boolean };
 
-function checkVoiceHealth(): Promise<boolean> {
+let healthRequest: Promise<VoiceHealth> | null = null;
+
+function checkVoiceHealth(): Promise<VoiceHealth> {
   if (healthRequest) return healthRequest;
   const request = api.voice.health()
     .then(async (response) => {
       if (!response.ok) throw new Error(`Voice health check failed (${response.status})`);
       const data = await response.json();
-      return data?.configured === true;
+      return { transcription: data?.transcription === true, speech: data?.speech === true };
     })
     .finally(() => {
       healthRequest = null;
@@ -23,7 +25,11 @@ function checkVoiceHealth(): Promise<boolean> {
   return request;
 }
 
-export function useVoiceAvailable(): boolean {
+/**
+ * Used by the composer's microphone (`transcription`) and by a message's read-aloud
+ * button (`speech`), which can have different backends.
+ */
+export function useVoiceAvailable(need: keyof VoiceHealth): boolean {
   // Read through the shared preferences owner. This used to re-parse the
   // preferences blob and register its own storage + sync listeners, once per
   // assistant message row.
@@ -46,7 +52,7 @@ export function useVoiceAvailable(): boolean {
       const id = ++requestId;
       try {
         const result = await checkVoiceHealth();
-        if (active && id === requestId) setAvailable(result);
+        if (active && id === requestId) setAvailable(result[need]);
       } catch {
         if (active && id === requestId) setAvailable(false);
       }
@@ -58,7 +64,7 @@ export function useVoiceAvailable(): boolean {
       active = false;
       window.removeEventListener(VOICE_CONFIG_SYNC_EVENT, check);
     };
-  }, [enabled]);
+  }, [enabled, need]);
 
   return enabled && available;
 }

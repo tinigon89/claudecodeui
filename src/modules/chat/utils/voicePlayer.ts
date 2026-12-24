@@ -12,18 +12,28 @@ const IDLE: VoiceSnapshot = { state: 'idle', error: null };
 const CACHE_MAX = 24;
 const CLIENT_TIMEOUT_MS = 330000; // backstop; the server proxy already times out at 5 min
 
-// Stable id / cache key from the text and voice settings that affect its audio (djb2).
-export function voiceId(content: string, signature = voiceConfigSignature()): string {
-  const input = JSON.stringify([content, signature]);
+// djb2
+function hash(input: string): string {
   let h = 5381;
   for (let i = 0; i < input.length; i++) h = (((h << 5) + h) + input.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 }
 
+// Names a message to the player. The voice settings are left out, so a message being
+// read keeps its stop button when they change.
+export function voiceId(content: string): string {
+  return hash(content);
+}
+
+// Names one recording: the same text in another voice is another one.
+function audioKey(content: string): string {
+  return hash(JSON.stringify([content, voiceConfigSignature()]));
+}
+
 class VoicePlayer {
   private audio: HTMLAudioElement | null = null;
   private unlocked = false;
-  private cache = new Map<string, string>(); // id -> blob URL (insertion order = LRU)
+  private cache = new Map<string, string>(); // audioKey -> blob URL (insertion order = LRU)
   private currentId: string | null = null;
   private state: VoicePlayState = 'idle';
   private errorId: string | null = null;
@@ -140,7 +150,8 @@ class VoicePlayer {
     this.abortActive(); // cancel any request this play supersedes
 
     try {
-      let url = this.cache.get(id);
+      const key = audioKey(content);
+      let url = this.cache.get(key);
       if (!url) {
         const controller = new AbortController();
         this.activeController = controller;
@@ -163,7 +174,7 @@ class VoicePlayer {
         const blob = await res.blob();
         if (myToken !== this.token) return;
         url = URL.createObjectURL(blob);
-        this.cacheSet(id, url);
+        this.cacheSet(key, url);
       }
       if (myToken !== this.token) return;
       audio.src = url;
@@ -179,8 +190,8 @@ class VoicePlayer {
     }
   }
 
-  private cacheSet(id: string, url: string) {
-    this.cache.set(id, url);
+  private cacheSet(key: string, url: string) {
+    this.cache.set(key, url);
     while (this.cache.size > CACHE_MAX) {
       const oldest = this.cache.keys().next().value as string | undefined;
       if (oldest === undefined) break;

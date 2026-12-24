@@ -1,7 +1,7 @@
 import { memo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 
-import { AssistantPage } from '@/modules/assistant';
+import { AssistantPage, AssistantSpeechNotice } from '@/modules/assistant';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
 import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
@@ -66,27 +66,32 @@ function ProjectMainRegion({
   }
 
   return (
-    <WorkspaceMain
-      selectedProject={selectedProject}
-      selectedSession={selectedSession}
-      routeSessionId={routeSessionId}
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
-      ws={ws}
-      sendMessage={sendMessage}
-      isMobile={isMobile}
-      onMenuClick={handleOpenSidebar}
-      isLoading={isLoadingProjects}
-      onNavigateToSession={handleNavigateToSession}
-      onNewSession={handleNewSession}
-      onSessionEstablished={handleSessionEstablished}
-      onShowSettings={openSettings}
-      externalMessageUpdate={externalMessageUpdate}
-      newSessionTrigger={newSessionTrigger}
-      onProjectSelect={handleProjectSelect}
-      onProjectsRefresh={handleProjectsRefresh}
-      onRenameSession={renameSession}
-    />
+    <>
+      <AssistantSpeechNotice />
+      <div className="min-h-0 flex-1">
+        <WorkspaceMain
+          selectedProject={selectedProject}
+          selectedSession={selectedSession}
+          routeSessionId={routeSessionId}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          ws={ws}
+          sendMessage={sendMessage}
+          isMobile={isMobile}
+          onMenuClick={handleOpenSidebar}
+          isLoading={isLoadingProjects}
+          onNavigateToSession={handleNavigateToSession}
+          onNewSession={handleNewSession}
+          onSessionEstablished={handleSessionEstablished}
+          onShowSettings={openSettings}
+          externalMessageUpdate={externalMessageUpdate}
+          newSessionTrigger={newSessionTrigger}
+          onProjectSelect={handleProjectSelect}
+          onProjectsRefresh={handleProjectsRefresh}
+          onRenameSession={renameSession}
+        />
+      </div>
+    </>
   );
 }
 

@@ -30,6 +30,19 @@ export const VOICE_CONFIG_DEFAULTS: VoiceConfig = {
   ttsFormat: '',
 };
 
+/** The assistant's voice, which the server also reads messages aloud with. Kept here because audio made before a change is outdated. */
+let assistantVoice: string | null = null;
+
+/** Called by the assistant's provider whenever the server tells it the voice; null means the default one. */
+export function setAssistantVoice(voice: string | null): void {
+  assistantVoice = voice;
+}
+
+/** Read by `voiceConfigSignature`. */
+export function getAssistantVoice(): string | null {
+  return assistantVoice;
+}
+
 export function readVoiceConfig(): VoiceConfig {
   try {
     const raw = localStorage.getItem(VOICE_CONFIG_STORAGE_KEY);
