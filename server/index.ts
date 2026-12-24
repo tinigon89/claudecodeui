@@ -27,6 +27,7 @@ import {
     authRoutes,
     validateApiKey,
 } from './modules/auth/index.js';
+import { memberGuard } from './modules/members/index.js';
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
@@ -171,53 +172,53 @@ app.use('/api', validateApiKey);
 app.use('/api/auth', parsePublicBody, authRoutes);
 
 // File Tree API Routes (protected)
-app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);
+app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, memberGuard, fileTreeRoutes);
 
 // Projects API Routes (protected)
-app.use('/api/projects', authenticateToken, parseAuthenticatedBody, projectModuleRoutes);
+app.use('/api/projects', authenticateToken, parseAuthenticatedBody, memberGuard, projectModuleRoutes);
 
 // Chat attachment upload/serving (global ~/.cloudcli/assets store, protected)
-app.use('/api/assets', authenticateToken, parseAuthenticatedBody, assetsRoutes);
+app.use('/api/assets', authenticateToken, parseAuthenticatedBody, memberGuard, assetsRoutes);
 
 // Git API Routes (protected)
-app.use('/api/git', authenticateToken, parseAuthenticatedBody, gitRoutes);
+app.use('/api/git', authenticateToken, parseAuthenticatedBody, memberGuard, gitRoutes);
 
 // Git worktree management (protected)
-app.use('/api/worktrees', authenticateToken, parseAuthenticatedBody, worktreesRoutes);
+app.use('/api/worktrees', authenticateToken, parseAuthenticatedBody, memberGuard, worktreesRoutes);
 
 // TaskMaster API Routes (protected)
-app.use('/api/taskmaster', authenticateToken, parseAuthenticatedBody, taskmasterRoutes);
+app.use('/api/taskmaster', authenticateToken, parseAuthenticatedBody, memberGuard, taskmasterRoutes);
 
 // Commands API Routes (protected)
-app.use('/api/commands', authenticateToken, parseAuthenticatedBody, commandsRoutes);
+app.use('/api/commands', authenticateToken, parseAuthenticatedBody, memberGuard, commandsRoutes);
 
 // Settings API Routes (protected)
-app.use('/api/settings', authenticateToken, parseAuthenticatedBody, settingsRoutes);
+app.use('/api/settings', authenticateToken, parseAuthenticatedBody, memberGuard, settingsRoutes);
 
-app.use('/api/system', authenticateToken, parseAuthenticatedBody, systemRoutes);
+app.use('/api/system', authenticateToken, parseAuthenticatedBody, memberGuard, systemRoutes);
 
-app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, notificationRoutes);
+app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, memberGuard, notificationRoutes);
 
 // User API Routes (protected)
-app.use('/api/user', authenticateToken, parseAuthenticatedBody, userRoutes);
+app.use('/api/user', authenticateToken, parseAuthenticatedBody, memberGuard, userRoutes);
 
 // Plugins API Routes (protected)
-app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, pluginsRoutes);
+app.use('/api/plugins', authenticateToken, parseAuthenticatedBody, memberGuard, pluginsRoutes);
 
 // Browser MCP bridge API (local token protected)
 app.use('/api/browser-use-mcp', parsePublicBody, browserUseMcpRoutes);
 
 // Browser API Routes (protected)
-app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUseRoutes);
+app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, memberGuard, browserUseRoutes);
 
 // Unified provider MCP routes (protected)
-app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
-app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
+app.use('/api/providers', authenticateToken, parseAuthenticatedBody, memberGuard, providerRoutes);
+app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, memberGuard, scheduledMessagesRoutes);
 
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
 
-app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
+app.use('/api/voice', authenticateToken, parseAuthenticatedBody, memberGuard, voiceRoutes);
 
 // Serve public files (like api-docs.html)
 app.use(express.static(path.join(APP_ROOT, 'public')));
