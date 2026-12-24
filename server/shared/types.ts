@@ -1995,4 +1995,33 @@ export type AssistantDevice = {
 
 /** Everything `/assistant-ws` pushes to a client, always sent whole. */
 export type AssistantState = { board: AssistantBoard; devices: AssistantDevice[]; voiceEnabled: boolean };
+
+/**
+ * What one open tab says about itself on `/assistant-ws`. The first one
+ * registers the tab; `audioReady` means the browser lets it play sound.
+ */
+export type AssistantPresence = {
+  deviceId: string;
+  deviceName: string;
+  visible: boolean;
+  focused: boolean;
+  viewingSessionId: string | null;
+  audioReady: boolean;
+};
+
+/** A validated client message. The socket layer parses it; the assistant service carries it out. */
+export type AssistantCommand =
+  | { type: 'presence'; presence: AssistantPresence }
+  /** Without `sessionId`: everything on the board. */
+  | { type: 'mark-seen'; sessionId?: string }
+  | { type: 'resolve-approval'; requestId: string; allow: boolean }
+  | { type: 'set-voice-enabled'; enabled: boolean }
+  | { type: 'set-device-selected'; deviceId: string; selected: boolean }
+  | { type: 'rename-device'; deviceId: string; name: string }
+  | { type: 'read-summary' };
+
+/** A server message on `/assistant-ws`. `speak` goes only to tabs that must say it. */
+export type AssistantFrame =
+  | { type: 'state'; state: AssistantState }
+  | { type: 'speak'; text: string };
 // ---------------------------

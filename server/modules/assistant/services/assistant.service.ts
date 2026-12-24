@@ -1,0 +1,277 @@
+import {
+  composeAnnouncement,
+  createAssistantAnnouncer,
+  type AnnouncementEvent,
+} from '@/modules/assistant/services/assistant-announcer.service.js';
+import type { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
+import type { createAssistantMonitor, MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
+import type { assistantDb } from '@/modules/database/index.js';
+import type {
+  AnyRecord,
+  AssistantApprovalItem,
+  AssistantBoard,
+  AssistantCommand,
+  AssistantFinishedItem,
+  AssistantFrame,
+  AssistantOutcome,
+  AssistantSessionRef,
+  AssistantState,
+} from '@/shared/types.js';
+
+/** These need an answer, not a yes or no, so the board only opens the session. */
+const TOOLS_NEEDING_AN_ANSWER = new Set(['AskUserQuestion', 'ExitPlanMode', 'McpElicitation']);
+/** Longer content cannot be read on the board, and must not be approved unread. */
+const MAX_DETAIL_CHARS = 2000;
+const PUSH_DELAY_MS = 100;
+const MAX_SUMMARY_ITEMS = 10;
+
+const prefixLines = (prefix: string, text: string) => text.split('\n').map((line) => `${prefix} ${line}`).join('\n');
+
+/** The content being approved, in full: a command, a file change, or the raw input. */
+function describeInput(toolName: string, input: unknown): string {
+  const fields = (input ?? {}) as AnyRecord;
+  if (toolName === 'AskUserQuestion' && Array.isArray(fields.questions)) {
+    return fields.questions.map((entry: AnyRecord) => String(entry?.question ?? '')).join('\n');
+  }
+  if (toolName === 'ExitPlanMode' && typeof fields.plan === 'string') {
+    return fields.plan;
+  }
+  if (toolName === 'McpElicitation' && typeof fields.message === 'string') {
+    return fields.message;
+  }
+  if (typeof fields.command === 'string') {
+    return fields.command;
+  }
+  if (toolName === 'Write' && typeof fields.file_path === 'string' && typeof fields.content === 'string') {
+    return `${fields.file_path}\n${fields.content}`;
+  }
+  if (toolName === 'Edit' && typeof fields.file_path === 'string'
+    && typeof fields.old_string === 'string' && typeof fields.new_string === 'string') {
+    const scope = fields.replace_all === true ? ' (mọi chỗ khớp)' : '';
+    return `${fields.file_path}${scope}\n${prefixLines('-', fields.old_string)}\n${prefixLines('+', fields.new_string)}`;
+  }
+  return JSON.stringify(input, null, 2) ?? '';
+}
+
+/**
+ * Used by the Assistant module: holds the board together. It records what the
+ * monitor notices, has it summarized and announced, and carries out what
+ * clients ask for. Clients always get the whole state, so a missed push heals
+ * with the next one.
+ */
+export function createAssistantService(deps: {
+  snapshot: ReturnType<typeof createAssistantMonitor>['snapshot'];
+  /** Asked live: the snapshot can be a poll behind an answer given in the chat. */
+  listPendingApprovals(sessionId: string): MonitorPendingApproval[];
+  resolveApproval(requestId: string, allow: boolean): void;
+  summarize(sessionId: string): Promise<{ summary: string; needsAttention: boolean } | null>;
+  /** Null when the session no longer exists. */
+  describe(sessionId: string): AssistantSessionRef | null;
+  store: Pick<typeof assistantDb, 'recordFinished' | 'setSummary' | 'listUnseen' | 'markSeen'>;
+  devices: ReturnType<typeof createAssistantDevices>;
+  now(): number;
+  announceWindowMs: number;
+}) {
+  const clients = new Map<string, { send(frame: AssistantFrame): void; greeted: boolean }>();
+  let pushTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastPushed = '';
+
+  const listWaiting = (): AssistantApprovalItem[] => deps.snapshot().waiting.flatMap((request) => {
+    const session = deps.describe(request.sessionId);
+    const isPending = deps.listPendingApprovals(request.sessionId).some((entry) => entry.requestId === request.requestId);
+    if (!session || !isPending) {
+      return [];
+    }
+    const detail = describeInput(request.toolName, request.input);
+    const fits = detail.length <= MAX_DETAIL_CHARS;
+    return [{
+      ...session,
+      requestId: request.requestId,
+      toolName: request.toolName,
+      detail: fits ? detail : `${detail.slice(0, MAX_DETAIL_CHARS)}…`,
+      answerable: fits && !TOOLS_NEEDING_AN_ANSWER.has(request.toolName),
+      receivedAt: request.receivedAt,
+    }];
+  });
+
+  const readBoard = (): AssistantBoard => {
+    const waiting = listWaiting();
+    const active = deps.snapshot().running;
+    const waitingIds = new Set(waiting.map((item) => item.sessionId));
+    const activeIds = new Set(active.map((item) => item.sessionId));
+    const ended = deps.store.listUnseen().flatMap((row): AssistantFinishedItem[] => {
+      // Working again: its next finish replaces this one.
+      const session = activeIds.has(row.sessionId) ? null : deps.describe(row.sessionId);
+      return session ? [{ ...session, outcome: row.outcome, summary: row.summary, finishedAt: row.finishedAt }] : [];
+    });
+
+    return {
+      waiting,
+      running: active.flatMap((entry) => {
+        const session = waitingIds.has(entry.sessionId) ? null : deps.describe(entry.sessionId);
+        return session ? [{ ...session, startedAt: entry.startedAt, background: entry.background }] : [];
+      }),
+      finished: ended.filter((item) => item.outcome === 'completed'),
+      failed: ended.filter((item) => item.outcome === 'failed'),
+    };
+  };
+
+  const readState = (): AssistantState => ({
+    board: readBoard(),
+    devices: deps.devices.list(),
+    voiceEnabled: deps.devices.isVoiceEnabled(),
+  });
+
+  /** Pushes soon rather than now, so a burst of changes is one frame. */
+  const pushState = () => {
+    if (pushTimer) {
+      return;
+    }
+    pushTimer = setTimeout(() => {
+      pushTimer = null;
+      const state = readState();
+      const serialized = JSON.stringify(state);
+      if (serialized === lastPushed) {
+        return;
+      }
+      lastPushed = serialized;
+      for (const client of clients.values()) {
+        if (client.greeted) client.send({ type: 'state', state });
+      }
+    }, PUSH_DELAY_MS);
+    pushTimer.unref?.();
+  };
+
+  const isStillNews = (event: AnnouncementEvent): boolean => {
+    if (deps.devices.isBeingViewed(event.sessionId)) {
+      return false;
+    }
+    if (event.kind === 'approval') {
+      return deps.listPendingApprovals(event.sessionId).some((request) => request.requestId === event.requestId);
+    }
+    return !deps.snapshot().running.some((entry) => entry.sessionId === event.sessionId)
+      && deps.store.listUnseen().some((row) => row.sessionId === event.sessionId);
+  };
+
+  const announcer = createAssistantAnnouncer({
+    windowMs: deps.announceWindowMs,
+    isStillNews,
+    speak(text) {
+      for (const connectionId of deps.devices.pickSpeakers()) {
+        clients.get(connectionId)?.send({ type: 'speak', text });
+      }
+    },
+  });
+
+  const summarizeAndAnnounce = async (session: AssistantSessionRef, outcome: AssistantOutcome, finishedAt: number) => {
+    const result = await deps.summarize(session.sessionId);
+    const finalOutcome: AssistantOutcome = result?.needsAttention ? 'failed' : outcome;
+    if (result) {
+      deps.store.setSummary({ sessionId: session.sessionId, finishedAt, summary: result.summary, outcome: finalOutcome });
+      pushState();
+    }
+    announcer.push({ kind: 'finished', ...session, outcome: finalOutcome, summary: result?.summary ?? null });
+  };
+
+  const readSummaryText = (): string => {
+    const board = readBoard();
+    const events: AnnouncementEvent[] = [
+      ...board.waiting.map((item): AnnouncementEvent => ({ kind: 'approval', ...item })),
+      ...[...board.failed, ...board.finished].map((item): AnnouncementEvent => ({ kind: 'finished', ...item })),
+    ];
+    return composeAnnouncement(events, MAX_SUMMARY_ITEMS) || 'Không có gì mới.';
+  };
+
+  return {
+    handleFinished({ sessionId, outcome }: { sessionId: string; outcome: AssistantOutcome }): void {
+      const session = deps.describe(sessionId);
+      if (!session) {
+        return;
+      }
+      const finishedAt = deps.now();
+      deps.store.recordFinished({ sessionId, outcome, finishedAt });
+      if (deps.devices.isBeingViewed(sessionId)) {
+        deps.store.markSeen(sessionId, finishedAt);
+        pushState();
+        return;
+      }
+      pushState();
+      void summarizeAndAnnounce(session, outcome, finishedAt).catch((error: unknown) => {
+        console.error('[Assistant] Could not report a finished session', {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    },
+
+    handleApprovalRequested(request: { sessionId: string } & MonitorPendingApproval): void {
+      const session = deps.describe(request.sessionId);
+      if (session) {
+        const answerable = !TOOLS_NEEDING_AN_ANSWER.has(request.toolName);
+        announcer.push({ kind: 'approval', ...session, requestId: request.requestId, answerable });
+      }
+    },
+
+    handleMonitorChange: pushState,
+
+    /** Adds a tab. It gets its first state with its first presence, sent right after this. */
+    register(connectionId: string, send: (frame: AssistantFrame) => void): void {
+      clients.set(connectionId, { send, greeted: false });
+    },
+
+    receive(connectionId: string, command: AssistantCommand): void {
+      const client = clients.get(connectionId);
+      if (!client) {
+        return;
+      }
+
+      switch (command.type) {
+        case 'presence': {
+          deps.devices.updatePresence(connectionId, command.presence);
+          const { viewingSessionId } = command.presence;
+          if (viewingSessionId && deps.devices.isBeingViewed(viewingSessionId)) {
+            deps.store.markSeen(viewingSessionId, deps.now());
+          }
+          if (!client.greeted) {
+            client.greeted = true;
+            client.send({ type: 'state', state: readState() });
+          }
+          break;
+        }
+        case 'mark-seen':
+          deps.store.markSeen(command.sessionId ?? null, deps.now());
+          break;
+        case 'resolve-approval':
+          if (listWaiting().some((item) => item.requestId === command.requestId && item.answerable)) {
+            deps.resolveApproval(command.requestId, command.allow);
+          }
+          break;
+        case 'set-voice-enabled':
+          deps.devices.setVoiceEnabled(command.enabled);
+          break;
+        case 'set-device-selected':
+          deps.devices.setSelected(command.deviceId, command.selected);
+          break;
+        case 'rename-device':
+          deps.devices.rename(command.deviceId, command.name);
+          break;
+        case 'read-summary':
+          client.send({ type: 'speak', text: readSummaryText() });
+          return;
+      }
+      pushState();
+    },
+
+    disconnect(connectionId: string): void {
+      clients.delete(connectionId);
+      deps.devices.disconnect(connectionId);
+      pushState();
+    },
+
+    stop(): void {
+      announcer.stop();
+      if (pushTimer) clearTimeout(pushTimer);
+      pushTimer = null;
+    },
+  };
+}

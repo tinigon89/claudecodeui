@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  createAssistantDevices,
-  type AssistantPresence,
-} from '@/modules/assistant/services/assistant-devices.service.js';
+import { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
+import type { AssistantPresence } from '@/shared/types.js';
 
 function createWorld() {
   const rows: Array<{ deviceId: string; name: string; selected: boolean }> = [];

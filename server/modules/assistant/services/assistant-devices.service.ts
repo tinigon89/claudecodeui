@@ -1,16 +1,5 @@
 import type { assistantDb } from '@/modules/database/index.js';
-import type { AssistantDevice } from '@/shared/types.js';
-
-/** Used by the Assistant module's socket and service: what one open tab says about itself. */
-export type AssistantPresence = {
-  deviceId: string;
-  deviceName: string;
-  visible: boolean;
-  focused: boolean;
-  viewingSessionId: string | null;
-  /** The browser has let this tab play sound. */
-  audioReady: boolean;
-};
+import type { AssistantDevice, AssistantPresence } from '@/shared/types.js';
 
 const VOICE_ENABLED_KEY = 'assistant_voice_enabled';
 /** Set once any device was chosen, so turning them all off is never undone. */

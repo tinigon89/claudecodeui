@@ -32,6 +32,7 @@ import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
 import { createSystemModule, keepAwakeService } from './modules/system/index.js';
 import { createAgentModule } from './modules/agent/index.js';
+import { createAssistantModule } from './modules/assistant/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
 import { userRoutes } from './modules/user/index.js';
@@ -104,6 +105,8 @@ const agentRoutes = createAgentModule({
 // (agents, workflows, backgrounded commands) is still reporting through it.
 chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
 
+const assistant = createAssistantModule({ runtime: providerRuntimeService });
+
 createWebSocketServer(server, {
     verifyClient: {
         isPlatform: IS_PLATFORM,
@@ -123,6 +126,7 @@ createWebSocketServer(server, {
         },
     },
     getPluginPort,
+    assistant,
 });
 
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
@@ -416,6 +420,8 @@ async function startServer() {
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
+            // Watches every project's sessions for the assistant board.
+            assistant.start();
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {
@@ -428,6 +434,7 @@ async function startServer() {
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
             keepAwakeService.shutdown();
+            assistant.stop();
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

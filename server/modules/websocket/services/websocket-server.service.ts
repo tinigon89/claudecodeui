@@ -14,6 +14,8 @@ type WebSocketServerDependencies = {
   chat: Parameters<typeof handleChatConnection>[2];
   shell: Parameters<typeof handleShellConnection>[1];
   getPluginPort: Parameters<typeof handlePluginWsProxy>[2];
+  /** Injected rather than imported: the assistant module builds on this one. */
+  assistant: { handleConnection(ws: WebSocket): void };
 };
 
 /**
@@ -105,6 +107,11 @@ export function createWebSocketServer(
 
     if (pathname === '/ws') {
       handleChatConnection(ws, incomingRequest, dependencies.chat);
+      return;
+    }
+
+    if (pathname === '/assistant-ws') {
+      dependencies.assistant.handleConnection(ws);
       return;
     }
 

@@ -43,6 +43,10 @@ export default defineConfig(({ mode }) => {
           target: `ws://${proxyHost}:${serverPort}`,
           ws: true
         },
+        '/assistant-ws': {
+          target: `ws://${proxyHost}:${serverPort}`,
+          ws: true
+        },
         '/shell': {
           target: `ws://${proxyHost}:${serverPort}`,
           ws: true

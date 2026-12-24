@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+
+import type { MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
+import { createAssistantService } from '@/modules/assistant/services/assistant.service.js';
+import type { AssistantOutcome, AssistantPresence, AssistantState } from '@/shared/types.js';
+
+type Frame = { type: 'state'; state: AssistantState } | { type: 'speak'; text: string };
+type Row = { sessionId: string; outcome: AssistantOutcome; summary: string | null; finishedAt: number; seen: boolean };
+
+/** The service with a scripted monitor, summary, runtime and database around it. */
+function createWorld(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rows: Row[] = [];
+  const pending = new Map<string, MonitorPendingApproval[]>();
+  const running: Array<{ sessionId: string; startedAt: number; background: boolean }> = [];
+  const resolved: Array<{ requestId: string; allow: boolean }> = [];
+  const summaries = new Map<string, (value: { summary: string; needsAttention: boolean } | null) => void>();
+  const viewed = new Set<string>();
+  let speakers: string[] = ['c1'];
+  let clock = 100;
+
+  const service = createAssistantService({
+    snapshot: () => ({
+      running: [...running],
+      waiting: [...pending].flatMap(([sessionId, requests]) => requests.map((request) => ({ sessionId, ...request }))),
+    }),
+    listPendingApprovals: (sessionId) => pending.get(sessionId) ?? [],
+    resolveApproval: (requestId, allow) => { resolved.push({ requestId, allow }); pending.clear(); },
+    summarize: (sessionId) => new Promise((resolve) => { summaries.set(sessionId, resolve); }),
+    describe: (sessionId) => (sessionId === 'deleted' ? null : { sessionId, projectName: `P-${sessionId}`, sessionName: `N-${sessionId}` }),
+    store: {
+      recordFinished: ({ sessionId, outcome, finishedAt }) => {
+        const index = rows.findIndex((row) => row.sessionId === sessionId);
+        if (index >= 0) rows.splice(index, 1);
+        rows.unshift({ sessionId, outcome, finishedAt, summary: null, seen: false });
+      },
+      setSummary: ({ sessionId, finishedAt, summary, outcome }) => {
+        const row = rows.find((entry) => entry.sessionId === sessionId && entry.finishedAt === finishedAt);
+        if (row) Object.assign(row, { summary, outcome });
+      },
+      listUnseen: () => rows.filter((row) => !row.seen).map(({ seen: _seen, ...row }) => row),
+      markSeen: (sessionId) => { for (const row of rows) if (sessionId === null || row.sessionId === sessionId) row.seen = true; },
+    },
+    devices: {
+      updatePresence: (_id, presence) => {
+        if (presence.visible && presence.focused && presence.viewingSessionId) viewed.add(presence.viewingSessionId);
+      },
+      disconnect: () => {},
+      list: () => [],
+      pickSpeakers: () => speakers,
+      isBeingViewed: (sessionId) => viewed.has(sessionId),
+      setSelected: () => {},
+      rename: () => {},
+      isVoiceEnabled: () => true,
+      setVoiceEnabled: () => {},
+    },
+    now: () => (clock += 1),
+    announceWindowMs: 10_000,
+  });
+
+  const frames = new Map<string, Frame[]>();
+  const connect = (id: string, overrides: Partial<AssistantPresence> = {}) => {
+    frames.set(id, []);
+    service.register(id, (frame) => { frames.get(id)!.push(frame as Frame); });
+    service.receive(id, { type: 'presence', presence: {
+      deviceId: id, deviceName: 'Máy tính', visible: true, focused: true, viewingSessionId: null, audioReady: true, ...overrides,
+    } });
+  };
+  const flushPromises = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+
+  return {
+    service, pending, running, resolved, viewed, frames, connect,
+    setSpeakers: (ids: string[]) => { speakers = ids; },
+    tick: (ms: number) => { t.mock.timers.tick(ms); },
+    summarize: async (sessionId: string, value: { summary: string; needsAttention: boolean } | null) => {
+      summaries.get(sessionId)!(value);
+      await flushPromises();
+    },
+    summaryAsked: (sessionId: string) => summaries.has(sessionId),
+    /** The newest board the client holds, after the push delay. */
+    board: (id = 'c1') => {
+      t.mock.timers.tick(100);
+      const states = frames.get(id)!.flatMap((frame) => (frame.type === 'state' ? [frame.state] : []));
+      return states[states.length - 1].board;
+    },
+    spoken: (id = 'c1') => frames.get(id)!.flatMap((frame) => (frame.type === 'speak' ? [frame.text] : [])),
+  };
+}
+
+const bash = (requestId: string, command = 'npm run build'): MonitorPendingApproval =>
+  ({ requestId, toolName: 'Bash', input: { command }, receivedAt: 7 });
+
+test('a finish is on the board at once, and its summary arrives later', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  const [item] = world.board().finished;
+  assert.deepEqual([item.projectName, item.sessionName, item.summary], ['P-s1', 'N-s1', null]);
+  await world.summarize('s1', { summary: 'Đã sửa lỗi.', needsAttention: false });
+  assert.equal(world.board().finished[0].summary, 'Đã sửa lỗi.');
+  world.tick(10_000);
+  assert.deepEqual(world.spoken(), ['P-s1 xong. Đã sửa lỗi.']);
+});
+
+test('needsAttention moves a finished session to the failed group', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  await world.summarize('s1', { summary: 'Build lỗi.', needsAttention: true });
+  assert.deepEqual([world.board().finished.length, world.board().failed.length], [0, 1]);
+  world.tick(10_000);
+  assert.deepEqual(world.spoken(), ['P-s1 cần bạn xem. Build lỗi.']);
+});
+
+test('a run that failed stays failed whatever its reply says', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.handleFinished({ sessionId: 's1', outcome: 'failed' });
+  await world.summarize('s1', { summary: 'Đang làm dở.', needsAttention: false });
+  assert.equal(world.board().failed.length, 1);
+});
+
+test('a failed summary still announces the project and its state', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  await world.summarize('s1', null);
+  world.tick(10_000);
+  assert.deepEqual(world.spoken(), ['P-s1 xong.']);
+});
+
+test('a session being viewed is marked seen and not announced', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1', { viewingSessionId: 's1' });
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  assert.deepEqual(world.board().finished, []);
+  assert.equal(world.summaryAsked('s1'), false, 'no summary is paid for');
+  world.tick(20_000);
+  assert.deepEqual(world.spoken(), []);
+});
+
+test('opening a session on any focused tab marks it seen', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.connect('c2');
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  assert.equal(world.board().finished.length, 1);
+  world.service.receive('c2', { type: 'presence', presence: {
+    deviceId: 'c2', deviceName: 'Điện thoại', visible: true, focused: true, viewingSessionId: 's1', audioReady: false,
+  } });
+  assert.deepEqual(world.board().finished, []);
+  await world.summarize('s1', { summary: 'Xong.', needsAttention: false });
+  world.tick(20_000);
+  assert.deepEqual(world.spoken(), [], 'seen before it was spoken');
+});
+
+test('a session that runs again leaves the finished group', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  world.running.push({ sessionId: 's1', startedAt: 5, background: false });
+  world.service.handleMonitorChange();
+  assert.deepEqual(world.board().finished, []);
+  assert.deepEqual(world.board().running.map((item) => item.sessionId), ['s1']);
+});
+
+test('a session waiting for approval is listed as waiting, not as running', (t) => {
+  const world = createWorld(t);
+  world.running.push({ sessionId: 's1', startedAt: 5, background: false });
+  world.pending.set('s1', [bash('r1')]);
+  world.connect('c1');
+  assert.deepEqual(world.board().running, []);
+  assert.deepEqual(world.board().waiting, [{
+    sessionId: 's1', projectName: 'P-s1', sessionName: 'N-s1', requestId: 'r1',
+    toolName: 'Bash', detail: 'npm run build', answerable: true, receivedAt: 7,
+  }]);
+});
+
+test('an approval request is announced at once with the batch, unless answered first', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [bash('r1')]);
+  world.service.handleApprovalRequested({ sessionId: 's1', ...bash('r1') });
+  world.tick(10_000);
+  assert.deepEqual(world.spoken(), ['P-s1 đang chờ bạn duyệt.']);
+
+  world.pending.set('s1', [bash('r2')]);
+  world.service.handleApprovalRequested({ sessionId: 's1', ...bash('r2') });
+  world.pending.clear();
+  world.tick(10_000);
+  assert.equal(world.spoken().length, 1);
+});
+
+test('resolve-approval forwards the decision only for a listed, answerable request', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [bash('r1'), { ...bash('r2'), toolName: 'AskUserQuestion', input: { questions: [] } }]);
+  world.service.receive('c1', { type: 'resolve-approval', requestId: 'unknown', allow: true });
+  world.service.receive('c1', { type: 'resolve-approval', requestId: 'r2', allow: true });
+  assert.deepEqual(world.resolved, []);
+  world.service.receive('c1', { type: 'resolve-approval', requestId: 'r1', allow: true });
+  assert.deepEqual(world.resolved, [{ requestId: 'r1', allow: true }]);
+  assert.deepEqual(world.board().waiting, [], 'the answered request leaves the board before the next poll');
+});
+
+test('AskUserQuestion, ExitPlanMode and McpElicitation are not answerable', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [
+    { ...bash('r1'), toolName: 'AskUserQuestion', input: { questions: [{ question: 'Dùng SQLite hay Postgres?' }] } },
+    { ...bash('r2'), toolName: 'ExitPlanMode', input: { plan: '1. Sửa lỗi' } },
+    { ...bash('r3'), toolName: 'McpElicitation', input: { message: 'Nhập mã' } },
+  ]);
+  world.service.handleMonitorChange();
+  assert.deepEqual(world.board().waiting.map((item) => [item.answerable, item.detail]), [
+    [false, 'Dùng SQLite hay Postgres?'], [false, '1. Sửa lỗi'], [false, 'Nhập mã'],
+  ]);
+});
+
+test('a request longer than 2000 characters is not answerable', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [bash('r1', 'x'.repeat(2000)), bash('r2', 'x'.repeat(2001))]);
+  world.service.handleMonitorChange();
+  const [fits, tooLong] = world.board().waiting;
+  assert.deepEqual([fits.answerable, fits.detail.length], [true, 2000]);
+  assert.equal(tooLong.answerable, false);
+  world.service.receive('c1', { type: 'resolve-approval', requestId: 'r2', allow: true });
+  assert.deepEqual(world.resolved, []);
+});
+
+test('the detail shows exactly what is being approved', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.pending.set('s1', [
+    { ...bash('r1'), toolName: 'Edit', input: { file_path: 'a.ts', old_string: 'one\ntwo', new_string: 'three', replace_all: true } },
+    { ...bash('r2'), toolName: 'Write', input: { file_path: 'b.ts', content: 'hello' } },
+    { ...bash('r3'), toolName: 'mcp__mail__send', input: { to: 'a@example.com', body: 'Chào' } },
+  ]);
+  world.service.handleMonitorChange();
+  assert.deepEqual(world.board().waiting.map((item) => item.detail), [
+    'a.ts (mọi chỗ khớp)\n- one\n- two\n+ three',
+    'b.ts\nhello',
+    '{\n  "to": "a@example.com",\n  "body": "Chào"\n}',
+  ]);
+});
+
+test('read-summary speaks only to the tab that asked', async (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.connect('c2');
+  world.service.receive('c2', { type: 'read-summary' });
+  assert.deepEqual(world.spoken('c2'), ['Không có gì mới.']);
+  world.service.handleFinished({ sessionId: 's1', outcome: 'failed' });
+  await world.summarize('s1', { summary: 'Build lỗi.', needsAttention: true });
+  world.pending.set('s2', [bash('r1')]);
+  world.service.receive('c2', { type: 'read-summary' });
+  assert.equal(world.spoken('c2')[1], 'P-s2 đang chờ bạn duyệt. P-s1 cần bạn xem. Build lỗi.');
+  assert.deepEqual(world.spoken('c1'), []);
+});
+
+test('speech goes to exactly the tabs pickSpeakers returns', async (t) => {
+  const world = createWorld(t);
+  for (const id of ['c1', 'c2', 'c3']) world.connect(id);
+  world.setSpeakers(['c1', 'c3']);
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  await world.summarize('s1', null);
+  world.tick(10_000);
+  assert.deepEqual(['c1', 'c2', 'c3'].map((id) => world.spoken(id).length), [1, 0, 1]);
+});
+
+test('a session deleted meanwhile is dropped without an error', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.service.handleFinished({ sessionId: 'deleted', outcome: 'completed' });
+  assert.deepEqual(world.board().finished, []);
+});
+
+test('changes within 100 ms are one push, and no change is no push', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  world.board();
+  const states = () => world.frames.get('c1')!.filter((frame) => frame.type === 'state').length;
+  const before = states();
+  world.service.handleFinished({ sessionId: 's1', outcome: 'completed' });
+  world.service.handleFinished({ sessionId: 's2', outcome: 'completed' });
+  world.tick(100);
+  assert.equal(states(), before + 1);
+  world.service.handleMonitorChange();
+  world.tick(100);
+  assert.equal(states(), before + 1);
+});
