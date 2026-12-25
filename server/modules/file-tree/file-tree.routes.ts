@@ -5,6 +5,7 @@ import type {
   FileTreeLogger,
   FileTreeServices,
   FileTreeUploadedFile,
+  UserRole,
 } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -39,6 +40,13 @@ function readOptionalString(value: unknown): string | null {
 
 function readProjectId(request: Request): string {
   return readRequiredString(request.params.projectId, 'projectId');
+}
+
+// A member may use only the projects shared with them, so their reads stay
+// inside the project; the owner's also reach the rest of the workspace.
+function readFileReadOptions(request: Request): { confineToProject: boolean } {
+  const { user } = request as Request & { user?: { role?: UserRole } };
+  return { confineToProject: user?.role === 'member' };
 }
 
 function readEntryType(value: unknown): 'file' | 'directory' {
@@ -127,12 +135,12 @@ export function createFileTreeRouter(
 
   router.get('/projects/:projectId/file', createRouteHandler(async (request, response) => {
     const filePath = readRequiredString(request.query.filePath, 'filePath', 'Invalid file path');
-    response.json(await services.readTextFile(readProjectId(request), filePath));
+    response.json(await services.readTextFile(readProjectId(request), filePath, readFileReadOptions(request)));
   }, logger));
 
   router.get('/projects/:projectId/files/content', createRouteHandler(async (request, response) => {
     const filePath = readRequiredString(request.query.path, 'path', 'Invalid file path');
-    const file = await services.openFile(readProjectId(request), filePath);
+    const file = await services.openFile(readProjectId(request), filePath, readFileReadOptions(request));
     response.setHeader('Content-Type', file.contentType);
     file.stream.pipe(response);
     file.stream.on('error', (error) => {

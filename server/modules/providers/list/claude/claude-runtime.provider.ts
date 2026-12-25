@@ -43,11 +43,18 @@ import {
   getReportedClaudeContextWindow,
   rememberClaudeContextWindow
 } from '@/modules/providers/services/provider-token-usage.service.js';
-import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
+import {
+  createCompleteMessage,
+  createNormalizedMessage,
+  errorMessage,
+  isNewerVersion,
+  probeCliVersion,
+} from '@/shared/utils.js';
 import type {
   PendingApprovalOrigin,
   AnyRecord,
   BackgroundTaskSummary,
+  CliVersionProbe,
   ProviderModelsDefinition,
   ProviderRuntimeContext,
   ProviderRuntimeWriter,
@@ -506,6 +513,66 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   }
 
   return sdkOptions;
+}
+
+/**
+ * The first Claude Code release that honours
+ * `permissions.blockWritesOutsideWorkingDirectories`. Older ones, including the
+ * 2.1.311 the SDK falls back to when no CLI resolves, ignore it without a word,
+ * which would let a member's run write outside the shared project.
+ */
+const MEMBER_MIN_CLAUDE_CLI_VERSION = '2.1.314';
+
+const CLI_SCRIPT_EXTENSIONS = new Set(['.cjs', '.js', '.mjs']);
+
+/**
+ * CLI paths whose version was found new enough. Only passes are kept: a CLI
+ * that is missing or too old may be installed or updated in place, and that
+ * must count at the next member run without a server restart.
+ */
+const memberReadyCliPaths = new Set<string>();
+
+/** Thrown to refuse a member run; its message is meant for the member as is. */
+class MemberCliUnsupportedError extends Error {}
+
+/** `--version` of the CLI the SDK will start; a script path runs with Node, as the SDK runs it. */
+function probeClaudeCliVersion(executablePath: string): CliVersionProbe {
+  return CLI_SCRIPT_EXTENSIONS.has(path.extname(executablePath).toLowerCase())
+    ? probeCliVersion(process.execPath, [executablePath, '--version'])
+    : probeCliVersion(executablePath);
+}
+
+/**
+ * Says why a member run may not start on the CLI at `executablePath` (the one
+ * `mapCliOptionsToSDK` resolved, undefined when none did), or null when it
+ * may. The probe runs once per path that passes. Used by `queryClaudeSDK`;
+ * exported for its tests, which pass their own `probe`.
+ */
+export function findMemberCliProblem(
+  executablePath: string | undefined,
+  probe: (executablePath: string) => CliVersionProbe = probeClaudeCliVersion,
+): string | null {
+  const requirement = `A shared project needs Claude Code ${MEMBER_MIN_CLAUDE_CLI_VERSION} or newer, which keeps edits inside the project folder.`;
+  if (!executablePath) {
+    return `${requirement} The Claude Code CLI was not found on this computer. Ask the owner to install or update Claude Code.`;
+  }
+  if (memberReadyCliPaths.has(executablePath)) {
+    return null;
+  }
+
+  const result = probe(executablePath);
+  if (!result.installed) {
+    return `${requirement} The Claude Code CLI on this computer could not be started. Ask the owner to check the Claude Code installation.`;
+  }
+  if (!result.version) {
+    return `${requirement} The server could not tell which version of Claude Code is installed. Ask the owner to update Claude Code.`;
+  }
+  if (isNewerVersion(MEMBER_MIN_CLAUDE_CLI_VERSION, result.version)) {
+    return `${requirement} This computer has version ${result.version}. Ask the owner to update Claude Code.`;
+  }
+
+  memberReadyCliPaths.add(executablePath);
+  return null;
 }
 
 /** Reads the CLAUDE_IN_CHROME switch: 1, true, yes or on (any case) turn it on. */
@@ -1228,7 +1295,14 @@ function buildTightenedRules(launched: LaunchedToolRules, wanted: AnyRecord): { 
   };
 }
 
-const NO_TIGHTENED_RULES = JSON.stringify({ ask: [], deny: [] });
+/**
+ * The `permissions` a running process is sent. The CLI replaces the whole
+ * object, so a member's process gets its write block again with every change;
+ * without it the rules would lift the limit it was launched with.
+ */
+function buildPermissionRules(rules: { ask: string[]; deny: string[] }, memberRestricted: boolean): AnyRecord {
+  return memberRestricted ? { ...rules, blockWritesOutsideWorkingDirectories: true } : rules;
+}
 
 /**
  * Executes a Claude query using the SDK
@@ -1439,7 +1513,8 @@ async function queryClaudeSDK(
   // The options the process runs with, kept current as later turns change them.
   let sdkOptions: AnyRecord = {};
   let launchedToolRules: LaunchedToolRules = { allowed: [], disallowed: [] };
-  let appliedToolRules = NO_TIGHTENED_RULES;
+  // What the process was launched with: no tightened rules, and a member's write block.
+  let appliedToolRules = JSON.stringify(buildPermissionRules({ ask: [], deny: [] }, Boolean(options.memberRestricted)));
   // The mode the user's own settings gave a process started without one.
   let settingsPermissionMode: string | null = null;
 
@@ -1473,7 +1548,7 @@ async function queryClaudeSDK(
         settings.enableWorkflows = true;
       }
     }
-    const rules = buildTightenedRules(launchedToolRules, wanted);
+    const rules = buildPermissionRules(buildTightenedRules(launchedToolRules, wanted), Boolean(options.memberRestricted));
     const toolRules = JSON.stringify(rules);
     if (toolRules !== appliedToolRules) {
       settings.permissions = rules;
@@ -1507,6 +1582,9 @@ async function queryClaudeSDK(
       && (turnOptions.cwd || '') === (options.cwd || '')
       // Member limits are set at launch: a member's turn must not join a process
       // started without them, nor an admin's turn one started with them.
+      // A member turn turned away here starts a fresh process, and the mismatch
+      // path then stops this held (admin-launched) process's background tasks
+      // (`addSession` interrupts the process it supersedes).
       && Boolean(turnOptions.memberRestricted) === Boolean(options.memberRestricted)
       && Boolean(turnOptions.unattended) === Boolean(options.unattended)
       && context.resolveProviderSessionId(sessionId) === capturedSessionId
@@ -1586,6 +1664,14 @@ async function queryClaudeSDK(
 
   try {
     sdkOptions = await resolveTurnOptions(options, providerSessionId, context);
+    // The member limits rest on a CLI setting old releases ignore, so a member
+    // run does not start at all on one.
+    if (options.memberRestricted) {
+      const cliProblem = findMemberCliProblem(sdkOptions.pathToClaudeCodeExecutable);
+      if (cliProblem) {
+        throw new MemberCliUnsupportedError(cliProblem);
+      }
+    }
     launchedToolRules = { allowed: [...sdkOptions.allowedTools], disallowed: [...sdkOptions.disallowedTools] };
 
     const mcpServers = await loadMcpConfig(options.cwd);
@@ -2121,7 +2207,8 @@ async function queryClaudeSDK(
     }
 
     // Check if Claude CLI is installed for a clearer error message
-    const installed = await context.isProviderInstalled();
+    // A refused member run already says what is wrong with the CLI.
+    const installed = error instanceof MemberCliUnsupportedError || await context.isProviderInstalled();
     const errorContent = !installed
       ? 'Claude Code is not installed. Please install it first: https://docs.anthropic.com/en/docs/claude-code'
       : (error as Error).message;

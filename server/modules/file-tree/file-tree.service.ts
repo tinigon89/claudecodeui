@@ -371,6 +371,38 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return resolvePathInsideProject(projectRoot, targetPath);
   }
 
+  /**
+   * Resolves a path a member may read: inside the project only. The lexical
+   * check alone would follow a link planted in the project to anywhere, so an
+   * existing path is resolved and compared again. A path that does not exist
+   * is returned as is, for the read itself to report as not found.
+   */
+  async function resolveConfinedReadablePath(projectRoot: string, targetPath: string): Promise<string> {
+    const lexicalPath = resolvePathInsideProject(projectRoot, targetPath);
+    let realPath: string;
+    try {
+      realPath = await fileSystem.realpath(lexicalPath);
+    } catch {
+      return lexicalPath;
+    }
+
+    const confinedPath = await resolvePathUnderRoots(realPath, [projectRoot]);
+    if (!confinedPath) {
+      throw createFileTreeError('Path must be under project root', 403, 'PATH_OUTSIDE_PROJECT');
+    }
+    return confinedPath;
+  }
+
+  function resolveRequestedReadPath(
+    projectRoot: string,
+    targetPath: string,
+    options: { confineToProject?: boolean } | undefined,
+  ): Promise<string> {
+    return options?.confineToProject
+      ? resolveConfinedReadablePath(projectRoot, targetPath)
+      : resolveReadablePath(projectRoot, targetPath);
+  }
+
   async function cleanupTemporaryFiles(files: FileTreeUploadedFile[]): Promise<void> {
     await Promise.all(files.map(async (file) => {
       try {
@@ -462,9 +494,9 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       return { success: true, path: targetPath };
     },
 
-    async readTextFile(projectId, filePath) {
+    async readTextFile(projectId, filePath, options) {
       const projectRoot = await resolveProjectRoot(projectId);
-      const resolvedPath = await resolveReadablePath(projectRoot, filePath);
+      const resolvedPath = await resolveRequestedReadPath(projectRoot, filePath, options);
       try {
         const content = await fileSystem.readTextFile(resolvedPath);
         return { content, path: resolvedPath };
@@ -477,9 +509,9 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       }
     },
 
-    async openFile(projectId, filePath) {
+    async openFile(projectId, filePath, options) {
       const projectRoot = await resolveProjectRoot(projectId);
-      const resolvedPath = await resolveReadablePath(projectRoot, filePath);
+      const resolvedPath = await resolveRequestedReadPath(projectRoot, filePath, options);
       try {
         await fileSystem.access(resolvedPath);
       } catch {

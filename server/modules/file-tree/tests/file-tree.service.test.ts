@@ -575,3 +575,59 @@ test('a file in another folder of the workspace can be read, but never written t
     await fsPromises.rm(outsideDirectory, { recursive: true, force: true });
   }
 });
+
+// A member may use one shared project, so every read of theirs stays inside
+// it: no workspace sibling, no temp log, no Claude transcript, and no link out.
+test('a project-confined read opens only what lies inside the project', async () => {
+  const workspaceRoot = await fsPromises.mkdtemp(path.join(testDirectory, 'file-tree-confined-'));
+  const projectRoot = path.join(workspaceRoot, 'project');
+  const siblingDirectory = path.join(workspaceRoot, 'other-project');
+  const temporaryDirectory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-confined-tmp-'));
+  const confined = { confineToProject: true };
+
+  try {
+    await fsPromises.mkdir(path.join(projectRoot, 'src'), { recursive: true });
+    await fsPromises.mkdir(siblingDirectory);
+    const insidePath = path.join(projectRoot, 'src', 'index.ts');
+    await fsPromises.writeFile(insidePath, 'shared code', 'utf8');
+    const siblingPath = path.join(siblingDirectory, 'secret.txt');
+    await fsPromises.writeFile(siblingPath, 'another project', 'utf8');
+    const temporaryPath = path.join(temporaryDirectory, 'agent.output');
+    await fsPromises.writeFile(temporaryPath, 'a temp log', 'utf8');
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    await fsPromises.symlink(siblingDirectory, path.join(projectRoot, 'escape'), 'junction');
+
+    const service = createRealFileSystemService(projectRoot, workspaceRoot);
+
+    // Inside the project, by relative or absolute path.
+    assert.equal((await service.readTextFile('project-1', 'src/index.ts', confined)).content, 'shared code');
+    assert.equal((await service.readTextFile('project-1', insidePath, confined)).content, 'shared code');
+    const streamed = await service.openFile('project-1', insidePath, confined);
+    streamed.stream.destroy();
+
+    const isOutside = (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT'
+      && (error as AppError).statusCode === 403;
+    for (const outsidePath of [
+      siblingPath,
+      temporaryPath,
+      '../other-project/secret.txt',
+      path.join(projectRoot, 'escape', 'secret.txt'),
+      'escape/secret.txt',
+    ]) {
+      await assert.rejects(service.readTextFile('project-1', outsidePath, confined), isOutside, outsidePath);
+      await assert.rejects(service.openFile('project-1', outsidePath, confined), isOutside, outsidePath);
+    }
+
+    // A missing file inside the project is still a plain 404.
+    await assert.rejects(
+      service.readTextFile('project-1', 'src/missing.ts', confined),
+      (error: unknown) => (error as AppError).statusCode === 404,
+    );
+
+    // Unconfined reads (the owner's) keep reaching the rest of the workspace.
+    assert.equal((await service.readTextFile('project-1', siblingPath)).content, 'another project');
+  } finally {
+    await fsPromises.rm(workspaceRoot, { recursive: true, force: true });
+    await fsPromises.rm(temporaryDirectory, { recursive: true, force: true });
+  }
+});

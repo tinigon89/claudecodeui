@@ -338,6 +338,46 @@ test('a queued or scheduled turn of a member runs with the member options', asyn
   });
 });
 
+// Only a sender the database knows runs with the owner's rights: an id that
+// names no active user (a removed account, a typo in a stored row) is refused.
+test('a queued or scheduled turn from an id that matches no active user does not run', async () => {
+  await withFixture(async (fixture) => {
+    const runs: RunCall[] = [];
+    const unknownId = fixture.adminId + fixture.memberId + 1000;
+    const result = await runDetachedChatTurn(
+      { sessionId: A_SESSION, userId: unknownId, content: 'nightly', options: craftedOptions(fixture.elsewhere) },
+      { runtime: createRuntime(runs) },
+    );
+    assert.equal(result.started, false);
+    assert.match(result.error ?? '', /account/i);
+    assert.equal(runs.length, 0);
+    assert.equal(chatRunRegistry.isProcessing(A_SESSION), false);
+
+    const textId = await runDetachedChatTurn(
+      { sessionId: A_SESSION, userId: 'not-a-number', content: 'nightly' },
+      { runtime: createRuntime(runs) },
+    );
+    assert.equal(textId.started, false);
+    assert.equal(runs.length, 0);
+  });
+});
+
+// A turn without a sender (no caller stores one today) is the system's own and
+// keeps running as before.
+test('a detached turn without a sender still runs unrestricted', async () => {
+  await withFixture(async (fixture) => {
+    const runs: RunCall[] = [];
+    const result = await runDetachedChatTurn(
+      { sessionId: A_SESSION, userId: null, content: 'nightly', options: craftedOptions(fixture.elsewhere) },
+      { runtime: createRuntime(runs) },
+    );
+    assert.equal(result.started, true);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].options.cwd, fixture.elsewhere);
+    assert.equal('memberRestricted' in runs[0].options, false);
+  });
+});
+
 test("an admin's queued turn keeps its options", async () => {
   await withFixture(async (fixture) => {
     const runs: RunCall[] = [];

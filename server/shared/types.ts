@@ -1785,8 +1785,21 @@ export type FileTreeServices = {
     suggestions: Array<{ path: string; name: string; type: 'directory' }>;
   }>;
   createWorkspaceFolder(folderPath: string): Promise<{ success: true; path: string }>;
-  readTextFile(projectId: string, filePath: string): Promise<{ content: string; path: string }>;
-  openFile(projectId: string, filePath: string): Promise<{ contentType: string; stream: Readable }>;
+  /**
+   * Reads resolve inside the project, under the workspace root or under a
+   * read-only root. With `confineToProject` (a member's request) only the
+   * project counts, symlinks resolved, and anything else is a 403.
+   */
+  readTextFile(
+    projectId: string,
+    filePath: string,
+    options?: { confineToProject?: boolean },
+  ): Promise<{ content: string; path: string }>;
+  openFile(
+    projectId: string,
+    filePath: string,
+    options?: { confineToProject?: boolean },
+  ): Promise<{ contentType: string; stream: Readable }>;
   saveTextFile(projectId: string, filePath: string, content: string): Promise<{
     success: true;
     path: string;

@@ -81,6 +81,13 @@ function classifySettings({ method, route }: AreaRequest): MemberRequestDecision
   return allowOrDeny(route[0] === 'push' && route.length > 1);
 }
 
+// Members keep their own push endpoints. The webhook (Settings > Notifications
+// > Webhook) posts events to a URL of the caller's choosing, and the UI offers
+// it to the owner only.
+function classifyNotifications({ route }: AreaRequest): MemberRequestDecision {
+  return allowOrDeny(route[0] !== 'webhook');
+}
+
 function classifyFileTree({ method, route, raw }: AreaRequest): MemberRequestDecision {
   if (isRead(method) && route.length === 1 && route[0] === 'upload-limits') {
     return allow;
@@ -226,7 +233,7 @@ function classifyScheduledMessages({ method, route, query, body }: AreaRequest):
 const AREA_RULES = new Map<string, (request: AreaRequest) => MemberRequestDecision>([
   ['user', classifyUser],
   ['members', classifyMembers],
-  ['notifications', () => allow],
+  ['notifications', classifyNotifications],
   ['voice', () => allow],
   ['assets', () => allow],
   ['settings', classifySettings],

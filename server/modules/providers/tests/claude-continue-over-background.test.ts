@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -24,6 +24,25 @@ import type { AnyRecord, NormalizedMessage, ProviderRuntimeContext } from '@/sha
  */
 
 const SESSION_ID = 'app-continue-session';
+
+// A member run starts only on Claude Code 2.1.314 or newer. A script CLI that
+// says so stands in for whatever is (or is not) installed on this machine.
+let fakeCliDirectory = '';
+const previousCliPath = process.env.CLAUDE_CLI_PATH;
+test.before(async () => {
+  fakeCliDirectory = await mkdtemp(path.join(os.tmpdir(), 'claude-continue-cli-'));
+  const cliPath = path.join(fakeCliDirectory, 'claude.js');
+  await writeFile(cliPath, "console.log('2.1.314 (Claude Code)');\n", 'utf8');
+  process.env.CLAUDE_CLI_PATH = cliPath;
+});
+test.after(async () => {
+  if (previousCliPath === undefined) {
+    delete process.env.CLAUDE_CLI_PATH;
+  } else {
+    process.env.CLAUDE_CLI_PATH = previousCliPath;
+  }
+  await rm(fakeCliDirectory, { recursive: true, force: true });
+});
 const NATIVE_ID = 'native-continue-session';
 
 type CanUseTool = (toolName: string, input: unknown) => Promise<{ behavior: string }>;
@@ -261,6 +280,39 @@ test('permission rules tightened since the process started are honoured', async 
     held.emit(init(), echo(held.stdin[1].uuid), result());
     await second.done;
   }, { firstOptions: { toolsSettings: toolsSettings(['Bash(npm:*)', 'Bash(git status:*)'], []) } });
+});
+
+// The CLI replaces the whole `permissions` object it is sent, so rules sent to a
+// member's process must carry the write block, or they would lift it.
+test("rules sent to a member's held process keep the write block", async () => {
+  const toolsSettings = (allowedTools: string[], disallowedTools: string[]) => ({ allowedTools, disallowedTools, skipPermissions: false });
+  await withHeldSession(async ({ held, send }) => {
+    const second = send('go', { memberRestricted: true, toolsSettings: toolsSettings([], ['Write']) });
+    await waitFor(() => held.stdin.length === 2);
+    assert.deepEqual(held.controls.filter(([name]) => name === 'applyFlagSettings'), [
+      ['applyFlagSettings', { permissions: { ask: ['Bash(npm:*)'], deny: ['Write'], blockWritesOutsideWorkingDirectories: true } }],
+    ]);
+    held.emit(init(), echo(held.stdin[1].uuid), result());
+    await second.done;
+
+    // Unchanged rules are not sent again.
+    held.controls.length = 0;
+    const third = send('again', { memberRestricted: true, toolsSettings: toolsSettings([], ['Write']) });
+    await waitFor(() => held.stdin.length === 3);
+    assert.deepEqual(held.controls.filter(([name]) => name === 'applyFlagSettings'), []);
+    held.emit(init(), echo(held.stdin[2].uuid), result());
+    await third.done;
+  }, { firstOptions: { memberRestricted: true, toolsSettings: toolsSettings(['Bash(npm:*)'], []) } });
+});
+
+test("a member's held process is sent no rules while they are unchanged", async () => {
+  await withHeldSession(async ({ held, send }) => {
+    const second = send('go', { memberRestricted: true });
+    await waitFor(() => held.stdin.length === 2);
+    assert.deepEqual(held.controls.filter(([name]) => name === 'applyFlagSettings'), []);
+    held.emit(init(), echo(held.stdin[1].uuid), result());
+    await second.done;
+  }, { firstOptions: { memberRestricted: true } });
 });
 
 test('bypass, which a process not started with it refuses, is answered here instead', async () => {

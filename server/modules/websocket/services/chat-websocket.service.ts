@@ -1044,6 +1044,8 @@ function handlePermissionResponse(
  * on the schedule. A member's turn (queued drafts and scheduled messages carry
  * the sender's id) runs with the member limits, and is refused when the member
  * is locked, the session is not shared with them, or it is not a Claude one.
+ * A sender id that matches no active account is refused too; a null id is a
+ * turn without a sender and runs unrestricted.
  */
 export async function runDetachedChatTurn(
   input: {
@@ -1072,6 +1074,11 @@ export async function runDetachedChatTurn(
   // unshared after queueing a message no longer runs it. Locked members are
   // still members here, which `getUserById` (active users only) would miss.
   const member = input.userId === null ? undefined : userDb.getMemberById(Number(input.userId));
+  // Null is a turn without a sender, which runs as before. Any other id must be
+  // an active account: one that matches nobody is not given the owner's rights.
+  if (input.userId !== null && !member && !userDb.getUserById(Number(input.userId))) {
+    return { started: false, error: 'The account that sent this message no longer exists.' };
+  }
   if (member) {
     const memberUser = { id: member.id, role: 'member' as const };
     if (!member.is_active) {

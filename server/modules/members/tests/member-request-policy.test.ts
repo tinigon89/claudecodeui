@@ -28,6 +28,16 @@ const rows: Row[] = [
   ['POST', '/api/settings/credentials', {}, {}, deny],
   // notifications, voice, assets
   ['GET', '/api/notifications/anything', {}, {}, allow],
+  ['GET', '/api/notifications/endpoints', {}, {}, allow],
+  ['POST', '/api/notifications/endpoints/current', {}, {}, allow],
+  ['PATCH', '/api/notifications/endpoints/push/e1', {}, {}, allow],
+  // The webhook sends the owner's events to an outside URL; members have no card for it.
+  ['GET', '/api/notifications/webhook', {}, {}, deny],
+  ['PUT', '/api/notifications/webhook', {}, {}, deny],
+  ['DELETE', '/api/notifications/Webhook/', {}, {}, deny],
+  ['POST', '/api/notifications/webhook/secret', {}, {}, deny],
+  ['DELETE', '/api/notifications/webhook/secret', {}, {}, deny],
+  ['POST', '/api/notifications/webhook/test', {}, {}, deny],
   ['POST', '/api/voice/transcribe', {}, {}, allow],
   ['POST', '/api/assets/files', {}, {}, allow],
   // file tree
