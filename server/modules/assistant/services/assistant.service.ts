@@ -91,7 +91,7 @@ export function createAssistantService(deps: {
   devices: ReturnType<typeof createAssistantDevices>;
   voice: Pick<ReturnType<typeof createAssistantVoice>, 'listVoices' | 'current' | 'select'>;
   chat: Pick<ReturnType<typeof createAssistantChat>,
-    'current' | 'open' | 'startNew' | 'isOwn' | 'reportsOn' | 'listenForReply' | 'stopListening'>;
+    'current' | 'open' | 'startNew' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'stopListening'>;
   gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget'>;
   now(): number;
   announceWindowMs: number;
@@ -135,7 +135,7 @@ export function createAssistantService(deps: {
       waiting,
       running: active.flatMap((entry) => {
         // Its own work shows in the conversation, which is on the same page.
-        const session = waitingIds.has(entry.sessionId) || deps.chat.isOwn(entry.sessionId) ? null : deps.describe(entry.sessionId);
+        const session = waitingIds.has(entry.sessionId) || deps.chat.isConversation(entry.sessionId) ? null : deps.describe(entry.sessionId);
         return session ? [{ ...session, startedAt: entry.startedAt, background: entry.background }] : [];
       }),
       finished: ended.filter((item) => item.outcome === 'completed'),
@@ -249,7 +249,7 @@ export function createAssistantService(deps: {
       if (!session) {
         return;
       }
-      if (deps.chat.isOwn(sessionId)) {
+      if (deps.chat.isConversation(sessionId)) {
         pushState();
         return;
       }

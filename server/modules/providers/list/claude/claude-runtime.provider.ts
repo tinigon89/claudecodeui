@@ -1361,6 +1361,8 @@ async function queryClaudeSDK(
   let assistantRun = options.assistantRun as AssistantRun | undefined;
   /** What the hook said about calls now waiting for the user, by tool use id. */
   const assistantVerdicts = new Map<string, AssistantToolVerdict>();
+  /** A background agent can outlive its turn; it stays under that turn's gate, not the next one's. */
+  const agentRuns = new Map<string, AssistantRun>();
   // Process-map key: the app session id when the caller supplied one, else
   // the provider-native id once captured (legacy/direct API callers).
   const sessionKey = () => sessionId || capturedSessionId || null;
@@ -1620,6 +1622,7 @@ async function queryClaudeSDK(
       return;
     }
     console.error('[Claude SDK] Could not continue over background work:', error);
+    assistantRun?.endTurn();
     pendingSteerIds.delete(continuedTurn.messageId);
     turnCompleteSent = true;
     const sid = capturedSessionId || sessionId || null;
@@ -1746,7 +1749,11 @@ async function queryClaudeSDK(
         hooks: [async (input: AnyRecord) => {
           let verdict: AssistantToolVerdict;
           try {
-            verdict = assistantRun!.checkTool(input.tool_name, input.tool_input, input.cwd);
+            const run = agentRuns.get(input.agent_id) ?? assistantRun!;
+            if (input.agent_id) {
+              agentRuns.set(input.agent_id, run);
+            }
+            verdict = run.checkTool(input.tool_name, input.tool_input, input.cwd);
           } catch (error) {
             // A hook that throws is skipped, which would leave the call to the allow rules.
             console.error('[Claude SDK] The assistant gate failed:', error);

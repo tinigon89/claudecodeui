@@ -44,7 +44,8 @@ const OPEN_HIDDEN_FOLDERS = /[\\/]\.(claude[\\/](plugins|skills|projects)|github
 const HIDDEN_ENTRY = /[\\/]\./;
 /** Where programs, browsers included, keep their data. */
 const APP_DATA = /[\\/]AppData[\\/](?!Local[\\/]Temp[\\/])/i;
-const SECRET_NAME = /(secret|credential|passw|token|api[-_]?key|private[-_]?key)|^(auth\.(json|db.*)|id_(rsa|dsa|ecdsa|ed25519).*|_netrc|kubeconfig)$|\.(env|pem|key|pfx|p12|ppk|kdbx|jks|keystore|ovpn)$/i;
+const SECRET_NAME = /(secret|credential|passw|token|api[-_]?key|private[-_]?key|service[-_]?account|adminsdk)|^(auth\.(json|db.*)|id_(rsa|dsa|ecdsa|ed25519).*|_netrc|kubeconfig|env\..*|wp-config.*|appsettings.*)$|\.(env(\..*)?|pem|key|pfx|p12|ppk|kdbx|jks|keystore|ovpn|tfstate.*|tfvars.*)$/i;
+const SECRET_FOLDER = /[\\/][^\\/]*(secret|credential)[^\\/]*[\\/]/i;
 /** Files that tell Claude what to do. */
 const INSTRUCTION_NAME = /^(CLAUDE(\.local)?|AGENTS|GEMINI|SKILL)\.md$/i;
 /** Writing more of these starts nothing. A script or a project file could be run by a command that was remembered. */
@@ -127,6 +128,8 @@ export function createAssistantGate(deps: {
   /** Its notes: Markdown files here are its own to write. */
   memoryDirectory: string;
   isFile(file: string): boolean;
+  /** Where links on the way lead; for a file still to be made, where it will be. */
+  realPath(file: string): string;
   store: { get(): string | null; set(value: string): void };
   now(): number;
 }) {
@@ -142,13 +145,16 @@ export function createAssistantGate(deps: {
   const samePath = (value: string) => (isWindows ? value.toLowerCase() : value);
   const resolvePath = (value: unknown, cwd?: string) => resolveToolPath(text(value), cwd || deps.workspace);
 
-  const isSecret = (file: string): boolean =>
-    HIDDEN_ENTRY.test(file.replace(OPEN_HIDDEN_FOLDERS, '')) || APP_DATA.test(file) || SECRET_NAME.test(path.basename(file));
+  const isSecretName = (file: string): boolean => HIDDEN_ENTRY.test(file.replace(OPEN_HIDDEN_FOLDERS, ''))
+    || APP_DATA.test(file) || SECRET_FOLDER.test(file) || SECRET_NAME.test(path.basename(file));
+  /** Judged by where it leads as well: Windows itself keeps links into AppData under innocent names. */
+  const isSecret = (file: string): boolean => isSecretName(file) || isSecretName(deps.realPath(file));
+  const isBehindLink = (file: string): boolean => samePath(deps.realPath(file)) !== samePath(file);
   /** Nothing in a hidden folder is written unasked, be it a git hook, an agent or a setting. */
-  const isProtected = (file: string): boolean => HIDDEN_ENTRY.test(file) || isSecret(file) || INSTRUCTION_NAME.test(path.basename(file));
+  const isProtected = (file: string): boolean => isBehindLink(file) || HIDDEN_ENTRY.test(file) || isSecret(file) || INSTRUCTION_NAME.test(path.basename(file));
 
   const isOwnNote = (file: string): boolean => {
-    const relative = path.relative(samePath(deps.memoryDirectory), samePath(file));
+    const relative = path.relative(samePath(deps.realPath(deps.memoryDirectory)), samePath(deps.realPath(file)));
     return !relative.startsWith('..') && !path.isAbsolute(relative) && /\.md$/i.test(relative)
       && !HIDDEN_ENTRY.test(`/${relative}`) && !INSTRUCTION_NAME.test(path.basename(relative));
   };
@@ -296,7 +302,8 @@ export function createAssistantGate(deps: {
     if (toolName.startsWith(MAIL_PREFIX)) {
       const name = toolName.slice(MAIL_PREFIX.length);
       if (FREE_MAIL_TOOL.test(name)) return FREE;
-      if (Object.hasOwn(REMEMBERED_MAIL_TOOLS, name)) {
+      // An attachment takes a file out of its folder, which the label says nothing about.
+      if (Object.hasOwn(REMEMBERED_MAIL_TOOLS, name) && input.attach === undefined) {
         return { decision: 'ask', remember: { key: `mail:${name}`, label: REMEMBERED_MAIL_TOOLS[name] } };
       }
     }
@@ -315,6 +322,7 @@ export function createAssistantGate(deps: {
       /** What the user allowed in the browser, for this turn only. */
       const grants = new Set<string>();
       let isAutomatic = automatic;
+      let isOver = false;
 
       const checkTool = (toolName: string, input: unknown, cwd?: string): AssistantToolVerdict => {
         const result = classify(toolName, isRecord(input) ? input : {}, grants, cwd);
@@ -332,7 +340,10 @@ export function createAssistantGate(deps: {
           decision: 'ask',
           rememberLabel,
           accept: (isRemembered) => {
-            wanted?.forEach((grant) => grants.add(grant));
+            // After the turn, one "yes" is for one step only.
+            if (!isOver) {
+              wanted?.forEach((grant) => grants.add(grant));
+            }
             if (isRemembered && rememberLabel && key) {
               const kept = readRemembered().filter((entry) => entry.key !== key);
               kept.push({ id: randomUUID(), key, label: rememberLabel, createdAt: deps.now() });
@@ -346,6 +357,7 @@ export function createAssistantGate(deps: {
         checkTool,
         endTurn() {
           isAutomatic = true;
+          isOver = true;
           grants.clear();
         },
       };

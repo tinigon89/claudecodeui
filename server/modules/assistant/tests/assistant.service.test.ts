@@ -33,7 +33,7 @@ function createWorld(t: TestContext) {
       current: () => (chatCalls.includes('open') ? CHAT : null),
       open: () => { chatCalls.push('open'); },
       startNew: () => { chatCalls.push('new'); },
-      isOwn: (sessionId) => sessionId === 'own',
+      isConversation: (sessionId) => sessionId === 'own',
       reportsOn: (sessionId) => sessionId === 'handed',
       listenForReply: (id) => { chatCalls.push(`listen ${id}`); },
       stopListening: (id) => { chatCalls.push(`stop ${id}`); },

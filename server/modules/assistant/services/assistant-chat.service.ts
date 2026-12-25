@@ -49,8 +49,8 @@ export function createAssistantChat(deps: {
   describe(sessionId: string): AssistantSessionRef | null;
   /** How the run that just ended went; null when another has taken its place. */
   readRunResult(sessionId: string): { outcome: AssistantOutcome | 'stopped'; reply: string | null; error: string | null } | null;
-  /** The sessions this one was forked from. */
-  readForkAncestors(sessionId: string): string[];
+  /** Whether a session was forked, however many times over, from one of `sessionIds`. */
+  isForkOf(sessionId: string, sessionIds: string[]): boolean;
   readLastReply(sessionId: string): Promise<string | null>;
   isBeingViewed(sessionId: string): boolean;
   /** Without a connection: on the devices chosen for reports. */
@@ -153,8 +153,11 @@ export function createAssistantChat(deps: {
     /** Forks included: they carry the same conversation on, so they need the same gate. */
     isOwn(sessionId: string): boolean {
       const ids = readSessionIds();
-      return ids.includes(sessionId) || (ids.length > 0 && deps.readForkAncestors(sessionId).some((ancestor) => ids.includes(ancestor)));
+      return ids.includes(sessionId) || (ids.length > 0 && deps.isForkOf(sessionId, ids));
     },
+
+    /** The conversations of the assistant's page. A fork is not on it, so it goes on the board like any session. */
+    isConversation: (sessionId: string): boolean => readSessionIds().includes(sessionId),
 
     /** Whether the assistant itself tells the user how this session ended. */
     reportsOn(sessionId: string): boolean {

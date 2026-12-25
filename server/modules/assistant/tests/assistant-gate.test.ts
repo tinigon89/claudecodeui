@@ -11,12 +11,13 @@ const WORKSPACE = path.resolve('/work/my-agents');
 const DOWNLOADS = path.join(HOME, 'Downloads');
 const onWindows = { skip: process.platform !== 'win32' };
 
-function createGate() {
+function createGate(realPath: (file: string) => string = (file) => file) {
   let saved: string | null = null;
   const gate = createAssistantGate({
     workspace: WORKSPACE,
     memoryDirectory: path.join(WORKSPACE, 'memory'),
     isFile: (file) => path.extname(file) !== '',
+    realPath,
     store: { get: () => saved, set: (value) => { saved = value; } },
     now: () => 7,
   });
@@ -105,6 +106,7 @@ test('other things that act, send or are unknown are asked every time', () => {
     ['mcp__claude_ai_Gmail__send_message', {}],
     [mail('send_draft'), { id: 1 }],
     [mail('move_messages'), {}],
+    [mail('create_draft'), { to: 'a@b.c', attach: ['C:\\p\\a.txt'] }],
     [mail('create_rule'), {}],
     [mail('constructor'), {}],
     [own('send_to_session'), { sessionId: 's1', message: 'x' }],
@@ -122,7 +124,8 @@ test('files that hold a sign-in are asked, by whatever name they are found', () 
     ['p', '.env'], ['p', '.env.local'], ['p', 'prod.env'], ['.claude.json'], ['.claude', '.credentials.json'], ['.claude', 'settings.json'],
     ['.ssh', 'config'], ['.cloudcli', 'auth.db'], ['.codex', 'auth.json'], ['.local', 'share', 'opencode', 'auth.json'], ['.docker', 'config.json'],
     ['.config', 'gh', 'hosts.yml'], ['AppData', 'Roaming', 'gcloud', 'x.json'], ['p', 'client_secret_1.json'], ['p', 'server.pem'], ['p', 'id_ed25519'],
-    ['.claude', 'plugins', '.env'],
+    ['.claude', 'plugins', '.env'], ['p', 'secrets', 'db.txt'], ['p', 'service-account.json'], ['p', 'prod.env.local'], ['p', 'env.production'],
+    ['p', 'terraform.tfvars'], ['p', 'appsettings.Production.json'],
   ].map((parts) => path.join(HOME, ...parts));
   expectLevel('always', secrets.flatMap((file) => [
     ['Read', { file_path: file }], ['Grep', { pattern: 'x', path: file, output_mode: 'content' }], ['Write', { file_path: file }],
@@ -229,6 +232,22 @@ test('a turn nobody typed asks even about what was remembered, and so does what 
   turn.endTurn();
   assert.equal(decide('Bash', { command: 'npm test' }), 'ask');
   assert.equal(decide(chrome('read_page')), 'ask');
+  check(chrome('computer'), { action: 'left_click' }).accept(false);
+  assert.equal(decide(chrome('computer'), { action: 'left_click' }), 'ask', 'one yes is for one step there');
+});
+
+test('a link does not hide where a file really is', () => {
+  const link = path.join(HOME, 'Local Settings');
+  const { level } = createGate((file) => file.replace(link, path.join(HOME, 'AppData', 'Local')));
+  const file = path.join(link, 'Chrome', 'State.txt');
+  assert.equal(level('Read', { file_path: file }), 'always');
+  assert.equal(level('Glob', { pattern: '*', path: path.join(link, 'Chrome') }), 'always');
+  assert.equal(level('Write', { file_path: file }), 'always');
+  assert.equal(level(own('trash_files'), { paths: [file] }), 'always');
+
+  const elsewhere = createGate((entry) => entry.replace(DOWNLOADS, path.join(HOME, 'other')));
+  assert.equal(elsewhere.level('Read', { file_path: path.join(DOWNLOADS, 'a.txt') }), 'free');
+  assert.equal(elsewhere.level('Write', { file_path: path.join(DOWNLOADS, 'a.txt') }), 'always', 'its label would name the wrong folder');
 });
 
 test('Chrome is allowed per site and per task, looking apart from acting', () => {
@@ -265,7 +284,7 @@ test('a Chrome batch is as strict as its strictest step', () => {
 test('damaged stored answers allow nothing', () => {
   for (const damaged of ['{', '{}', '[null,1,{"key":""}]']) {
     const gate = createAssistantGate({
-      workspace: WORKSPACE, memoryDirectory: WORKSPACE, isFile: () => true, store: { get: () => damaged, set: () => {} }, now: () => 0,
+      workspace: WORKSPACE, memoryDirectory: WORKSPACE, isFile: () => true, realPath: (file) => file, store: { get: () => damaged, set: () => {} }, now: () => 0,
     });
     assert.equal(gate.startTurn({ automatic: false }).checkTool('Bash', { command: 'npm test' }).decision, 'ask');
     assert.deepEqual(gate.listRemembered(), []);

@@ -39,7 +39,7 @@ function createWorld(options: { saved?: string } = {}) {
     describe: (sessionId) => ({ sessionId, projectName: 'MC3D', sessionName: 'Sửa build' }),
     readRunResult: (sessionId) => (world.isRunReplaced ? null
       : { outcome: world.outcome, reply: world.replies.get(sessionId) ?? null, error: world.outcome === 'failed' ? 'Hết hạn mức.' : null }),
-    readForkAncestors: (sessionId) => (sessionId === 'fork' ? ['middle', 'chat1'] : []),
+    isForkOf: (sessionId, sessionIds) => sessionId === 'fork' && sessionIds.includes('chat1'),
     readLastReply: async (sessionId) => {
       if (world.isTranscriptBroken) throw new Error('unreadable');
       return world.replies.get(sessionId) ?? null;
@@ -61,6 +61,7 @@ test('one conversation lasts until the user starts another, and older ones stay 
   assert.equal(chat.current()?.sessionId, 'chat2');
   assert.ok(chat.isOwn('chat1') && chat.isOwn('chat2') && !chat.isOwn('s1'));
   assert.ok(chat.isOwn('fork'), 'a fork carries the conversation on, so it keeps the gate');
+  assert.ok(!chat.isConversation('fork') && chat.isConversation('chat1'), 'but it is not on the page');
   world.missing.add('chat2');
   assert.equal(chat.current(), null);
   chat.open();

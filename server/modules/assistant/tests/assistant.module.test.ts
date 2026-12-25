@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 
 import { createAssistantModule } from '@/modules/assistant/index.js';
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { chatRunRegistry, type ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { AssistantFrame, AssistantState } from '@/shared/types.js';
 
@@ -19,6 +19,7 @@ async function withModule(runTest: (world: {
   approvals: Map<string, unknown[]>;
   resolved: Array<[string, unknown]>;
   say: (message: object) => void;
+  assistant: ReturnType<typeof createAssistantModule>;
 }) => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const directory = await mkdtemp(path.join(os.tmpdir(), 'assistant-module-'));
@@ -63,7 +64,7 @@ async function withModule(runTest: (world: {
         }
         assert.ok(condition(), 'condition never became true');
       },
-      approvals, resolved, say,
+      approvals, resolved, say, assistant,
     });
   } finally {
     assistant.stop();
@@ -111,5 +112,43 @@ test('an approval is answered from the board through the provider runtime', { co
     assert.deepEqual([state().board.waiting[0].detail, state().board.waiting[0].receivedAt], ['npm test', 5]);
     say({ type: 'resolve-approval', requestId: 'r1', allow: true });
     assert.deepEqual(resolved, [['r1', { allow: true }]]);
+  });
+});
+
+/** Puts a fork's row in place the way forking does. */
+const addFork = (id: string, source: string, projectPath: string) => {
+  sessionsDb.createAppSession(id, 'claude', projectPath, 'Nhánh');
+  getConnection().prepare('UPDATE sessions SET forked_from_session_id = ? WHERE session_id = ?').run(source, id);
+};
+
+test('the conversation and every fork of it run under the gate, other sessions do not', { concurrency: false }, async () => {
+  await withModule(async ({ state, waitFor, say, assistant }) => {
+    assert.equal(assistant.findRun({ sessionId: 's1' }), null);
+    say({ type: 'open-chat' });
+    await waitFor(() => state().chat !== null);
+    const { sessionId, projectPath } = state().chat!;
+    const run = assistant.findRun({ sessionId });
+    assert.equal(run?.checkTool('Bash', { command: 'git push' }).decision, 'ask');
+    assert.throws(() => assistant.findRun({ sessionId, memberRestricted: true }), /owner/);
+
+    addFork('f1', sessionId, projectPath);
+    addFork('f2', 'f1', projectPath);
+    addFork('other', 's1', path.join(os.homedir(), 'x'));
+    assert.ok(assistant.isOwn('f1') && assistant.isOwn('f2') && !assistant.isOwn('other'));
+    getConnection().prepare('DELETE FROM sessions WHERE session_id = ?').run('f1');
+    assert.ok(assistant.isOwn('f2'), 'deleting the fork between them does not free it');
+  });
+});
+
+test('a real link into another folder is followed before a file is read', { concurrency: false }, async () => {
+  await withModule(async ({ state, waitFor, say, assistant }) => {
+    say({ type: 'open-chat' });
+    await waitFor(() => state().chat !== null);
+    const { sessionId, projectPath } = state().chat!;
+    await mkdir(path.join(projectPath, '.hidden'), { recursive: true });
+    await symlink(path.join(projectPath, '.hidden'), path.join(projectPath, 'open'), 'junction');
+    const { checkTool } = assistant.findRun({ sessionId })!;
+    assert.equal(checkTool('Read', { file_path: path.join(projectPath, 'open', 'a.txt') }).decision, 'ask');
+    assert.equal(checkTool('Read', { file_path: path.join(projectPath, 'a.txt') }).decision, 'allow');
   });
 });

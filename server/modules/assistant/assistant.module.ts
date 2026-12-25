@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -33,7 +33,8 @@ const TRANSCRIPT_RETRY_MS = 500;
 const CHAT_SESSIONS_KEY = 'assistant_chat_sessions';
 const REMEMBERED_KEY = 'assistant_remembered';
 const ASSISTANT_NAME = 'Trợ lý';
-const WORKSPACE = path.resolve(process.env.ASSISTANT_WORKSPACE || path.join(os.homedir(), 'cloudcli-assistant'));
+/** Read when it is needed: this file may load before the settings in `.env` do. */
+const readWorkspace = () => path.resolve(process.env.ASSISTANT_WORKSPACE || path.join(os.homedir(), 'cloudcli-assistant'));
 
 const ASSISTANT_PROMPT = `Bạn là trợ lý cá nhân của chủ máy này, nói chuyện qua mục "Trợ lý" của CloudCLI.
 - Nói tiếng Việt, ngắn gọn, kết quả trước. Câu trả lời có thể được đọc thành tiếng, nên tránh bảng và khối mã khi không cần.
@@ -70,22 +71,43 @@ function describe(sessionId: string): AssistantSessionRef | null {
   };
 }
 
-/** Archived and deleted ones too, unlike the list the sidebar shows: a fork must not lose its gate with its source. */
-function readForkAncestors(sessionId: string): string[] {
-  const ancestors: string[] = [];
-  let source = sessionsDb.getSessionById(sessionId)?.forked_from_session_id;
-  while (source && !ancestors.includes(source)) {
-    ancestors.push(source);
-    source = sessionsDb.getSessionById(source)?.forked_from_session_id;
+/**
+ * Archived sources count, unlike in the sidebar. Where a deleted one breaks the
+ * trail nobody can tell, so in the assistant's folder the fork keeps the gate.
+ */
+function isForkOf(sessionId: string, sessionIds: string[]): boolean {
+  const visited = new Set<string>();
+  let session = sessionsDb.getSessionById(sessionId);
+  const isInWorkspace = Boolean(session?.project_path) && path.relative(readWorkspace(), session!.project_path!) === '';
+  while (session?.forked_from_session_id && !visited.has(session.session_id)) {
+    if (sessionIds.includes(session.forked_from_session_id)) {
+      return true;
+    }
+    visited.add(session.session_id);
+    session = sessionsDb.getSessionById(session.forked_from_session_id);
+    if (!session) {
+      return isInWorkspace;
+    }
   }
-  return ancestors;
+  return false;
+}
+
+/** Follows every link on the way, from the nearest part of the path that exists. */
+function readRealPath(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    const parent = path.dirname(file);
+    return parent === file ? file : path.join(readRealPath(parent), path.basename(file));
+  }
 }
 
 /** Where the assistant works and keeps its notes. Made on first use, so nobody gets a folder they never asked for. */
 function prepareWorkspace(): { workspace: string; memoryDirectory: string } {
-  const memoryDirectory = path.join(WORKSPACE, 'memory');
+  const workspace = readWorkspace();
+  const memoryDirectory = path.join(workspace, 'memory');
   mkdirSync(memoryDirectory, { recursive: true });
-  return { workspace: WORKSPACE, memoryDirectory };
+  return { workspace, memoryDirectory };
 }
 
 function describeChat(sessionId: string): AssistantChat | null {
@@ -219,9 +241,10 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
 
   const devices = createAssistantDevices({ store: assistantDb, config: appConfigDb, now: Date.now });
   const gate = createAssistantGate({
-    workspace: WORKSPACE,
-    memoryDirectory: path.join(WORKSPACE, 'memory'),
+    workspace: readWorkspace(),
+    memoryDirectory: path.join(readWorkspace(), 'memory'),
     isFile: (file) => statSync(file, { throwIfNoEntry: false })?.isFile() ?? false,
+    realPath: readRealPath,
     store: {
       get: () => appConfigDb.get(REMEMBERED_KEY),
       set(value) {
@@ -268,7 +291,7 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
         error: lastContent('error') ?? null,
       };
     },
-    readForkAncestors,
+    isForkOf,
     readLastReply,
     isBeingViewed: (sessionId) => devices.isBeingViewed(sessionId),
     speak: (text, connectionId) => service.speak(text, connectionId),
@@ -277,7 +300,7 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
 
   const describeSession = (sessionId: string): AssistantSessionRef | null => {
     const session = describe(sessionId);
-    return session && chat.isOwn(sessionId) ? { ...session, projectName: ASSISTANT_NAME, sessionName: ASSISTANT_NAME } : session;
+    return session && chat.isConversation(sessionId) ? { ...session, projectName: ASSISTANT_NAME, sessionName: ASSISTANT_NAME } : session;
   };
 
   const isBusy = async (sessionId: string): Promise<boolean> => chatRunRegistry.isProcessing(sessionId)
