@@ -37,7 +37,7 @@ export function createAssistantTools(actions: AssistantToolActions) {
   const tools = [
     tool(
       'get_board',
-      'Tình hình mọi phiên: đang chờ duyệt, đang chạy, vừa xong, bị lỗi.',
+      'Tình hình hiện tại: phiên nào đang chạy, đang chờ duyệt, vừa xong hay bị lỗi. Luôn dùng cái này khi được hỏi về tình hình.',
       {},
       async () => answer(actions.readBoard()),
     ),
@@ -49,7 +49,8 @@ export function createAssistantTools(actions: AssistantToolActions) {
     ),
     tool(
       'list_sessions',
-      'Các phiên chat gần đây nhất, lọc được theo tên hoặc dự án. Trả về sessionId dùng cho read_session và send_to_session.',
+      'Tìm phiên chat theo tên hoặc dự án, mới nhất trước, để lấy sessionId cho read_session và send_to_session. '
+        + 'Không cho biết phiên nào đang chạy: việc đó hỏi get_board.',
       {
         query: z.string().optional().describe('Chữ có trong tên phiên hoặc tên dự án'),
         projectPath: z.string().optional(),
