@@ -34,6 +34,7 @@ const props = (overrides: Partial<Props>): Props => ({
   permissionMode: 'default',
   availablePermissionModes: ['default'],
   onSelectPermissionMode: () => undefined,
+  provider: 'claude',
   providerLabel: 'Claude',
   effort: 'medium',
   availableEffortOptions: [],

@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import type { PermissionMode } from '@/shared/types';
+import type { LLMProvider, PermissionMode } from '@/shared/types';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import { usePermissionNameFit } from '@/modules/chat/hooks/usePermissionNameFit';
 import {
@@ -84,6 +84,7 @@ type ComposerPermissionMenuProps = {
   /** Modes the active provider supports, in the order the backend reports them. */
   permissionModes: PermissionMode[];
   onSelectPermissionMode: (mode: PermissionMode) => void;
+  provider: LLMProvider;
   providerLabel: string;
 };
 
@@ -95,6 +96,7 @@ function ComposerPermissionMenu({
   permissionMode,
   permissionModes,
   onSelectPermissionMode,
+  provider,
   providerLabel,
 }: ComposerPermissionMenuProps) {
   const { t } = useTranslation('chat');
@@ -106,6 +108,8 @@ function ComposerPermissionMenu({
   const modeLabel = (mode: PermissionMode) =>
     t(`codex.modes.${mode}`, { defaultValue: getAppearance(mode).label || mode });
   const activeModeLabel = modeLabel(permissionMode);
+  // The same mode id behaves differently under Claude; the other providers share Codex's wording.
+  const descriptionGroup = provider === 'claude' ? 'claude' : 'codex';
   // The name is shown only where the composer has room for it, so it never
   // pushes the model menu and the send button onto a second row. Plan mode,
   // the one that changes nothing, keeps its name wherever it fits inside the
@@ -165,7 +169,7 @@ function ComposerPermissionMenu({
                 key={mode}
                 icon={<ModeIcon className="h-4 w-4" />}
                 label={modeLabel(mode)}
-                description={t(`codex.descriptions.${mode}`, { defaultValue: '' }) || undefined}
+                description={t(`${descriptionGroup}.descriptions.${mode}`, { defaultValue: '' }) || undefined}
                 isSelected={mode === permissionMode}
                 onSelect={() => {
                   onSelectPermissionMode(mode);

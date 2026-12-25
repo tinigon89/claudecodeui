@@ -71,6 +71,7 @@ test('the permission menu is disabled for a member', () => {
       permissionMode="acceptEdits"
       permissionModes={['acceptEdits']}
       onSelectPermissionMode={() => {}}
+      provider="claude"
       providerLabel="Claude"
     />,
   );

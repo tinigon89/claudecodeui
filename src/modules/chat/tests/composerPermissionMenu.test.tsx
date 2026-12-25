@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, test, vi } from 'vitest';
 
-import type { PermissionMode } from '@/shared/types';
+import type { LLMProvider, PermissionMode } from '@/shared/types';
 import { i18n } from '@/modules/i18n';
 import frChat from '@/modules/i18n/locales/fr/chat.json';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
@@ -23,6 +23,7 @@ test('the composer names the mode the next message runs in', () => {
       permissionMode="plan"
       permissionModes={[...MODES]}
       onSelectPermissionMode={() => {}}
+      provider="claude"
       providerLabel="Claude"
     />,
   );
@@ -36,6 +37,7 @@ test('a screen reader hears the mode the button shows', () => {
       permissionMode="plan"
       permissionModes={[...MODES]}
       onSelectPermissionMode={() => {}}
+      provider="claude"
       providerLabel="Claude"
     />,
   );
@@ -49,6 +51,7 @@ test('the default mode is named too', () => {
       permissionMode="default"
       permissionModes={[...MODES]}
       onSelectPermissionMode={() => {}}
+      provider="claude"
       providerLabel="Claude"
     />,
   );
@@ -62,6 +65,7 @@ const renderMenu = (permissionMode: PermissionMode, permissionModes: PermissionM
       permissionMode={permissionMode}
       permissionModes={permissionModes}
       onSelectPermissionMode={() => {}}
+      provider="claude"
       providerLabel="Claude"
     />,
   );
@@ -157,6 +161,7 @@ const renderInFooter = (permissionMode: PermissionMode) =>
           permissionMode={permissionMode}
           permissionModes={[...MODES]}
           onSelectPermissionMode={() => {}}
+          provider="claude"
           providerLabel="Claude"
         />
       </div>
@@ -263,4 +268,40 @@ test('the menu ends by saying Tab in the message box switches modes', () => {
   fireEvent.click(getByRole('button'));
 
   assert.equal(getByRole('menu').lastElementChild?.textContent, 'Press Tab in the message box to switch modes');
+});
+
+const openMenuText = (provider: LLMProvider) => {
+  const { getByRole, unmount } = render(
+    <ComposerPermissionMenu
+      permissionMode="default"
+      permissionModes={[...MODES]}
+      onSelectPermissionMode={() => {}}
+      provider={provider}
+      providerLabel={provider}
+    />,
+  );
+  fireEvent.click(getByRole('button'));
+  const text = getByRole('menu').textContent ?? '';
+  unmount();
+  return text;
+};
+
+test('Claude modes are described as Claude runs them', () => {
+  const text = openMenuText('claude');
+
+  for (const description of [
+    'Asks before editing files or running commands.',
+    'Edits files in this project without asking. Commands still ask first. No sandbox on Windows.',
+    'A classifier approves or denies each action.',
+    'Runs everything without asking, anywhere on this computer. Use with caution.',
+    'Plans only; makes no changes.',
+  ]) {
+    assert.ok(text.includes(description), description);
+  }
+});
+
+test('the other providers keep the Codex descriptions', () => {
+  for (const provider of ['codex', 'opencode', 'cursor'] as const) {
+    assert.match(openMenuText(provider), /All commands run automatically within the workspace/, provider);
+  }
 });

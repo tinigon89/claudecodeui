@@ -138,6 +138,15 @@
   "usageLimit": {
     "resetAt": "Claude usage limit reached. Your limit will reset at **{{time}} {{timezone}}** - {{date}}"
   },
+  "claude": {
+    "descriptions": {
+      "default": "Asks before editing files or running commands.",
+      "acceptEdits": "Edits files in this project without asking. Commands still ask first. No sandbox on Windows.",
+      "auto": "A classifier approves or denies each action.",
+      "bypassPermissions": "Runs everything without asking, anywhere on this computer. Use with caution.",
+      "plan": "Plans only; makes no changes."
+    }
+  },
   "codex": {
     "permissionMode": "Permission Mode",
     "modes": {
