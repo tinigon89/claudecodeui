@@ -2,6 +2,7 @@ import { memo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 
 import { AssistantPage, AssistantSpeechNotice } from '@/modules/assistant';
+import { useIsMember } from '@/modules/auth';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
 import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
@@ -31,7 +32,9 @@ function ProjectMainRegion({
     routeSessionId,
   } = useProjectMainState();
 
-  const isAssistantOpen = useLocation().pathname === '/assistant';
+  // A member has no assistant (its socket is refused to them), so `/assistant` shows the workspace.
+  const isMember = useIsMember();
+  const isAssistantOpen = useLocation().pathname === '/assistant' && !isMember;
 
   const handleOpenSidebar = useCallback(() => {
     setSidebarOpen(true);

@@ -8,7 +8,7 @@ import {
   wasAssistantAudioEnabled,
 } from '@/modules/assistant/utils/assistantDevice';
 import { speakVietnamese, stopVietnameseSpeech, unlockVietnameseSpeech } from '@/modules/assistant/utils/vietnameseSpeech';
-import { useAuth } from '@/modules/auth';
+import { useAuth, useIsMember } from '@/modules/auth';
 import { buildWebSocketUrl } from '@/shared/context/WebSocketContext';
 import { setAssistantVoiceActive } from '@/shared/spokenSessionNames';
 import type { AssistantFrame, AssistantState } from '@/shared/types';
@@ -16,6 +16,8 @@ import { IS_PLATFORM } from '@/shared/utils';
 import { setAssistantVoice } from '@/shared/voiceConfig';
 
 const RECONNECT_DELAY_MS = 3000;
+/** The server's close code for a socket a member may not open; asking again gets the same answer. */
+const MEMBER_FORBIDDEN_CLOSE_CODE = 4403;
 
 /** Phones count a press as a user action only at the click after it, computers at the press itself. */
 const UNLOCKING_EVENTS = ['pointerdown', 'click', 'keydown'] as const;
@@ -70,6 +72,8 @@ export function useAssistant(): AssistantContextType {
 export function AssistantProvider({ viewingSessionId, children }: { viewingSessionId: string | null; children: ReactNode }) {
   const { isLoading: isAuthLoading, token, user } = useAuth();
   const isSignedIn = IS_PLATFORM || (!isAuthLoading && Boolean(user));
+  // The assistant reports on the owner's whole machine; the server refuses it to members.
+  const isMember = useIsMember();
   const socketRef = useRef<WebSocket | null>(null);
   // The board, devices and voices as the server last sent them; the page and the badge show them.
   const [state, setState] = useState<AssistantState | null>(null);
@@ -161,7 +165,7 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
   }, []);
 
   useEffect(() => {
-    if (!isSignedIn) {
+    if (!isSignedIn || isMember) {
       return undefined;
     }
 
@@ -196,11 +200,15 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
         }
       };
       // Also reached when an attempt fails, so a server that restarts is found again.
-      socket.onclose = () => {
+      // A refusal for this account is final: retrying would only be refused again.
+      socket.onclose = (event) => {
         if (isClosed) {
           return;
         }
         setConnected(false);
+        if (event.code === MEMBER_FORBIDDEN_CLOSE_CODE) {
+          return;
+        }
         reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
       };
     };
@@ -219,7 +227,7 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
       }
       setConnected(false);
     };
-  }, [isSignedIn, speak, token]);
+  }, [isMember, isSignedIn, speak, token]);
 
   const unlock = useCallback(async (isRequested: boolean) => {
     const isAllowed = await unlockVietnameseSpeech();

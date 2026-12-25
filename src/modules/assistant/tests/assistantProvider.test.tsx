@@ -13,7 +13,8 @@ import type { AssistantState } from '@/shared/types';
  */
 
 const AUTH = { user: { id: 1 }, token: 'token', isLoading: false };
-vi.mock('@/modules/auth', () => ({ useAuth: () => AUTH }));
+const account = vi.hoisted(() => ({ isMember: false }));
+vi.mock('@/modules/auth', () => ({ useAuth: () => AUTH, useIsMember: () => account.isMember }));
 
 const speech = {
   speakVietnamese: vi.fn(async (_text: string, _voice: string | null): Promise<string> => 'spoken'),
@@ -37,7 +38,7 @@ class FakeWebSocket {
   sent: Array<Record<string, unknown>> = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(readonly url: string) {
@@ -57,9 +58,9 @@ class FakeWebSocket {
     act(() => this.onopen?.());
   }
 
-  serverDrops() {
+  serverDrops(code = 1006) {
     this.readyState = 3;
-    act(() => this.onclose?.());
+    act(() => this.onclose?.({ code }));
   }
 
   async serverSends(frame: unknown) {
@@ -91,6 +92,7 @@ const stateWith = (overrides: Partial<AssistantState> = {}): AssistantState => (
 });
 
 beforeEach(() => {
+  account.isMember = false;
   localStorage.clear();
   FakeWebSocket.instances = [];
   vi.stubGlobal('WebSocket', FakeWebSocket);
@@ -174,6 +176,26 @@ test('reconnects after a drop and registers again', async () => {
   socket().serverOpens();
   assert.equal(assistant.connected, true);
   assert.equal(presences().length, 1);
+});
+
+// The server refuses the assistant to members (close code 4403), so a member's
+// tab never asks, and a refusal is final instead of a retry every 3 seconds.
+test("a member's tab never opens the assistant socket", () => {
+  vi.useFakeTimers();
+  account.isMember = true;
+  render(tree(null));
+  act(() => void vi.advanceTimersByTime(10_000));
+  assert.equal(FakeWebSocket.instances.length, 0);
+  assert.equal(assistant.connected, false);
+});
+
+test('a socket the server refuses with 4403 is not opened again', () => {
+  vi.useFakeTimers();
+  render(tree(null));
+  socket().serverDrops(4403);
+  act(() => void vi.advanceTimersByTime(30_000));
+  assert.equal(FakeWebSocket.instances.length, 1);
+  assert.equal(assistant.connected, false);
 });
 
 test('leaving closes the socket and does not reconnect', () => {

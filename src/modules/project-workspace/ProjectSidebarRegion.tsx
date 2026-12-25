@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AssistantSidebarEntry } from '@/modules/assistant';
+import { useIsMember } from '@/modules/auth';
 import { useProjectSidebarState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { Sidebar } from '@/modules/sidebar';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
@@ -33,6 +34,8 @@ function ProjectSidebarRegion({
   const isSidebarResizable = !isMobile && sidebarVisible;
   const navigate = useNavigate();
   const isAssistantOpen = useLocation().pathname === '/assistant';
+  // The assistant reports on the owner's whole machine and its socket is refused to members.
+  const isMember = useIsMember();
   // Drag origin; null while no resize is in progress.
   const resizeOriginRef = useRef<{ pointerX: number; width: number } | null>(null);
   const resizeFrameRef = useRef<number | null>(null);
@@ -126,7 +129,9 @@ function ProjectSidebarRegion({
 
   const sidebar = (
     <div className="flex h-full flex-col">
-      <AssistantSidebarEntry compact={!isMobile && !sidebarVisible} isActive={isAssistantOpen} onOpen={handleOpenAssistant} />
+      {!isMember && (
+        <AssistantSidebarEntry compact={!isMobile && !sidebarVisible} isActive={isAssistantOpen} onOpen={handleOpenAssistant} />
+      )}
       <div className="min-h-0 flex-1">
         <Sidebar {...sidebarSharedProps} />
       </div>
