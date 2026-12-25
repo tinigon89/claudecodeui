@@ -303,3 +303,29 @@ export function getLocalizedPluginText(
     description: t('description', { defaultValue: description, fallbackLng: false }),
   };
 }
+
+// ---------------------------
+
+//----------------- MICROPHONE RECORDING ------------
+
+/** Mobile-safe recording: iOS Safari 18.4+ supports webm/opus; older iOS needs mp4. */
+const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+
+/** A recorder for a microphone stream, in the first format this browser can write. Used by dictation and the assistant's call. */
+export function createAudioRecorder(stream: MediaStream): MediaRecorder {
+  const mimeType = RECORDING_TYPES.find((type) => {
+    try {
+      return MediaRecorder.isTypeSupported(type);
+    } catch {
+      // It can throw on some iOS versions.
+      return false;
+    }
+  });
+  return mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+}
+
+/** A file name whose ending tells the speech-to-text backend the recording's format. */
+export function getRecordingFileName(mimeType: string): string {
+  const extension = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+  return `recording.${extension}`;
+}

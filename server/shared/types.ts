@@ -2125,12 +2125,16 @@ export type AssistantCommand =
   | { type: 'new-chat' }
   /** The user asked aloud, so this tab reads the answer out. */
   | { type: 'speak-next-reply' }
+  /** The user talks hands-free on this tab: answers are kept short and all of them are read out there. */
+  | { type: 'start-call' }
+  | { type: 'end-call' }
   | { type: 'forget-remembered'; id: string };
 
 /** A server message on `/assistant-ws`. `speak` goes only to tabs that must say it. */
 export type AssistantFrame =
   | { type: 'state'; state: AssistantState }
-  | { type: 'speak'; text: string; voice: string | null };
+  /** `isReply`: it answers the user, rather than reporting on some session. */
+  | { type: 'speak'; text: string; voice: string | null; isReply?: boolean };
 // ---------------------------
 
 //----------------- MEMBER VISIBILITY ------------

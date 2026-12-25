@@ -71,7 +71,7 @@ function ProjectMainRegion({
         isMobile={isMobile}
         onMenuClick={handleOpenSidebar}
         onOpenSession={handleOpenFromAssistant}
-        renderChat={(chat, onVoiceInput) => (
+        renderChat={(chat, { onVoiceInput, spokenMessage }) => (
           // A new conversation must not keep the old one's messages or draft on screen.
           <AssistantChatPanel
             key={chat.sessionId}
@@ -79,6 +79,7 @@ function ProjectMainRegion({
             ws={ws}
             sendMessage={sendMessage}
             onVoiceInput={onVoiceInput}
+            spokenMessage={spokenMessage}
             onNavigateToSession={handleNavigateToSession}
             onShowSettings={openSettings}
           />

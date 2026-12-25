@@ -91,7 +91,7 @@ export function createAssistantService(deps: {
   devices: ReturnType<typeof createAssistantDevices>;
   voice: Pick<ReturnType<typeof createAssistantVoice>, 'listVoices' | 'current' | 'select'>;
   chat: Pick<ReturnType<typeof createAssistantChat>,
-    'current' | 'open' | 'startNew' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'stopListening'>;
+    'current' | 'open' | 'startNew' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'startCall' | 'endCall' | 'disconnect'>;
   gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget'>;
   now(): number;
   announceWindowMs: number;
@@ -199,7 +199,7 @@ export function createAssistantService(deps: {
 
   const speak = (text: string, connectionId?: string): void => {
     for (const id of connectionId ? [connectionId] : deps.devices.pickSpeakers()) {
-      clients.get(id)?.send({ type: 'speak', text, voice: deps.voice.current() });
+      clients.get(id)?.send({ type: 'speak', text, voice: deps.voice.current(), ...(connectionId ? { isReply: true } : {}) });
     }
   };
 
@@ -346,6 +346,12 @@ export function createAssistantService(deps: {
         case 'speak-next-reply':
           deps.chat.listenForReply(connectionId);
           return;
+        case 'start-call':
+          deps.chat.startCall(connectionId);
+          return;
+        case 'end-call':
+          deps.chat.endCall(connectionId);
+          return;
         case 'forget-remembered':
           deps.gate.forget(command.id);
           break;
@@ -355,7 +361,7 @@ export function createAssistantService(deps: {
 
     disconnect(connectionId: string): void {
       clients.delete(connectionId);
-      deps.chat.stopListening(connectionId);
+      deps.chat.disconnect(connectionId);
       deps.devices.disconnect(connectionId);
       pushState();
     },

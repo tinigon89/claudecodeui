@@ -60,6 +60,16 @@ type AssistantContextType = {
   speakNextReply: () => void;
   /** Takes back a "do not ask again". */
   forgetRemembered: (id: string) => void;
+  /** Something is being read out on this tab, or is about to be. */
+  isSpeaking: boolean;
+  /** Counts the answers read out here; it rises when one has ended, was cut off, or could not be read. */
+  repliesRead: number;
+  /** While a call lasts, every answer is short and is read out on this tab. */
+  startCall: () => void;
+  endCall: () => void;
+  /** Reads a short notice on this tab only. */
+  speakHere: (text: string) => void;
+  stopSpeaking: () => void;
 };
 
 const AssistantContext = createContext<AssistantContextType | null>(null);
@@ -98,6 +108,10 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
   const [speechProblem, setSpeechProblem] = useState<AssistantContextType['speechProblem']>(null);
   // A session left open in front is not being looked at, so its result must still be reported.
   const [attentive, setAttentive] = useState(true);
+  // A call must not listen while the page itself talks. Counted, because texts queue up.
+  const [speakingCount, setSpeakingCount] = useState(0);
+  // Tells a call that it is the user's turn again.
+  const [repliesRead, setRepliesRead] = useState(0);
   const deviceId = getAssistantDeviceId();
   const viewingSessionId = isPageOpen ? state?.chat?.sessionId ?? null : openSessionId;
 
@@ -170,8 +184,14 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
     };
   }, []);
 
-  const speak = useCallback(async (text: string, voice: string | null) => {
-    const result = await speakVietnamese(text, voice);
+  const speak = useCallback(async (text: string, voice: string | null, isReply = false) => {
+    setSpeakingCount((count) => count + 1);
+    const result = await speakVietnamese(text, voice).finally(() => {
+      setSpeakingCount((count) => count - 1);
+      if (isReply) {
+        setRepliesRead((count) => count + 1);
+      }
+    });
     setSpeechProblem(result === 'spoken' ? null : result);
     if (result === 'blocked') {
       setAudioReady(false);
@@ -210,7 +230,7 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
           setState(frame.state);
           setAssistantVoice(frame.state.voice);
         } else if (frame.type === 'speak') {
-          void speak(frame.text, frame.voice);
+          void speak(frame.text, frame.voice, frame.isReply);
         }
       };
       // Also reached when an attempt fails, so a server that restarts is found again.
@@ -311,7 +331,13 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
     startNewChat: () => send({ type: 'new-chat' }),
     speakNextReply: () => send({ type: 'speak-next-reply' }),
     forgetRemembered: (id) => send({ type: 'forget-remembered', id }),
-  }), [audioReady, connected, deviceId, send, speechProblem, state, unlock]);
+    isSpeaking: speakingCount > 0,
+    repliesRead,
+    startCall: () => send({ type: 'start-call' }),
+    endCall: () => send({ type: 'end-call' }),
+    speakHere: (text) => void speak(text, state?.voice ?? null),
+    stopSpeaking: stopVietnameseSpeech,
+  }), [audioReady, connected, deviceId, repliesRead, send, speak, speakingCount, speechProblem, state, unlock]);
 
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }

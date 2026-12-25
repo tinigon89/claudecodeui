@@ -56,6 +56,8 @@ function parseCommand(raw: string): AssistantCommand | null {
     case 'open-chat':
     case 'new-chat':
     case 'speak-next-reply':
+    case 'start-call':
+    case 'end-call':
       return { type: data.type };
     case 'forget-remembered':
       return isId(data.id) ? { type: 'forget-remembered', id: data.id } : null;

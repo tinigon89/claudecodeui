@@ -22,6 +22,10 @@ const actions = {
   startNewChat: vi.fn(),
   speakNextReply: vi.fn(),
   forgetRemembered: vi.fn(),
+  startCall: vi.fn(),
+  endCall: vi.fn(),
+  speakHere: vi.fn(),
+  stopSpeaking: vi.fn(),
 };
 let assistant: Record<string, unknown>;
 vi.mock('@/modules/assistant/context/AssistantProvider', () => ({ useAssistant: () => assistant }));
@@ -53,7 +57,7 @@ const DEVICES = [
 
 const CHAT = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'my-agents' };
 /** Stands for the chat; its button is the microphone. */
-const renderChat = (chat: { sessionId: string }, onVoiceInput: () => void) => (
+const renderChat = (chat: { sessionId: string }, { onVoiceInput }: { onVoiceInput: () => void }) => (
   <button type="button" onClick={onVoiceInput}>{`chat ${chat.sessionId}`}</button>
 );
 
@@ -65,6 +69,8 @@ const show = (state: Partial<AssistantState> = {}, rest: Record<string, unknown>
     deviceId: 'd1',
     audioReady: true,
     speechProblem: null,
+    isSpeaking: false,
+    repliesRead: 0,
     ...rest,
   };
   const onOpenSession = vi.fn();
@@ -338,4 +344,11 @@ test('what the assistant no longer asks about can be taken back', () => {
   show({ remembered: [{ id: 'r1', label: 'Chạy npm test trong H:\\p', createdAt: 1 }] });
   press('Hỏi lại từ lần sau: Chạy npm test trong H:\\p');
   assert.deepEqual(actions.forgetRemembered.mock.calls, [['r1']]);
+});
+
+test('a call without a microphone says what is wrong', async () => {
+  show();
+  await act(async () => press('Gọi trợ lý'));
+  assert.match(screen.getByRole('alert').textContent ?? '', /HTTPS/);
+  assert.ok(screen.queryByRole('button', { name: 'Gọi trợ lý' }) !== null);
 });

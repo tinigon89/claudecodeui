@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createAssistantChat, toSpokenText } from '@/modules/assistant/services/assistant-chat.service.js';
+import { createAssistantChat } from '@/modules/assistant/services/assistant-chat.service.js';
 import type { AssistantOutcome } from '@/shared/types.js';
 
 /** The conversation, and results of handed-out work coming back into it. */
@@ -45,6 +45,7 @@ function createWorld(options: { saved?: string } = {}) {
       return world.replies.get(sessionId) ?? null;
     },
     isBeingViewed: (sessionId) => world.viewed.has(sessionId),
+    toSpokenAnswer: async (reply) => reply,
     speak: (text, connectionId) => { world.spoken.push([text, connectionId]); },
     now: () => clock,
   });
@@ -166,21 +167,11 @@ test('a typed question is answered in silence, a spoken one aloud on the tab tha
 
   chat.listenForReply('c1');
   chat.listenForReply('c2');
-  chat.stopListening('c2');
+  chat.disconnect('c2');
   chat.handleSettled('chat1');
   chat.handleSettled('chat1');
   await flush();
   assert.deepEqual(world.spoken, [['Có hai việc.', 'c1']]);
-});
-
-test('a reply is read without code, links and markup, and not for minutes', () => {
-  assert.equal(
-    toSpokenText('## Kết quả\n- **Build** đã qua\n- Xem [báo cáo](https://a.b/c)\n```sh\nnpm test\n```\n| a | b |\n|---|---|\nhttps://x.y'),
-    'Kết quả. Build đã qua. Xem báo cáo. a b.',
-  );
-  const long = toSpokenText('Một câu dài vừa phải. '.repeat(100));
-  assert.ok(long.length <= 600 && long.endsWith('.'));
-  assert.ok(toSpokenText('chữ '.repeat(400)).endsWith('…'));
 });
 
 test('a failed job says why, and an unknown ending is not called a success', async () => {
@@ -231,4 +222,47 @@ test('asking aloud during an automatic turn waits for the answer to the question
   chat.handleSettled('chat1');
   await flush();
   assert.deepEqual(world.spoken, [['Trả lời.', 'c1']]);
+});
+
+test('in a call every answer is heard there, also one nobody typed, until the call ends', async () => {
+  const { chat, world, flush } = createWorld();
+  chat.open();
+  assert.equal(chat.isInCall(), false);
+  chat.startCall('c1');
+  assert.equal(chat.isInCall(), true);
+  world.viewed.add('chat1');
+  world.replies.set('chat1', 'Một.');
+  chat.handleSettled('chat1');
+  await flush();
+  await chat.handOut('s1', 'a');
+  chat.handleSettled('s1');
+  await flush();
+  world.replies.set('chat1', 'Hai.');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.deepEqual(world.spoken, [['Một.', 'c1'], ['Hai.', 'c1']]);
+
+  chat.endCall('c1');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.equal(world.spoken.length, 2);
+  chat.startCall('c2');
+  chat.disconnect('c2');
+  assert.equal(chat.isInCall(), false);
+});
+
+test('whoever waits for a voice hears one, whatever happened', async () => {
+  for (const [change, expected] of [
+    [{ outcome: 'failed' as const }, /chưa trả lời được/],
+    [{ outcome: 'stopped' as const }, /^Đã dừng/],
+    [{ isRunReplaced: true, isTranscriptBroken: true }, /chưa trả lời được/],
+  ] as const) {
+    const { chat, world, flush } = createWorld();
+    Object.assign(world, change);
+    chat.open();
+    chat.listenForReply('c1');
+    chat.handleSettled('chat1');
+    await flush();
+    assert.match(world.spoken[0][0], expected);
+  }
 });

@@ -9,13 +9,14 @@ type AssistantChatPanelProps = {
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
   onVoiceInput: () => void;
+  spokenMessage: { id: number; text: string } | null;
   onNavigateToSession: (sessionId: string, options?: SessionNavigationOptions) => void;
   onShowSettings: () => void;
 };
 
 /** Rendered by ProjectMainRegion inside the assistant's page: the ordinary chat, on the assistant's session. */
 export default function AssistantChatPanel({
-  chat, ws, sendMessage, onVoiceInput, onNavigateToSession, onShowSettings,
+  chat, ws, sendMessage, onVoiceInput, spokenMessage, onNavigateToSession, onShowSettings,
 }: AssistantChatPanelProps) {
   const { showRawParameters, showThinking, sendByCtrlEnter, steerByDefault } = useUiPreferences();
   const { sessionId, projectId, projectPath, projectName } = chat;
@@ -45,6 +46,7 @@ export default function AssistantChatPanel({
       steerByDefault={steerByDefault}
       fixedPermissionMode="default"
       onVoiceInput={onVoiceInput}
+      spokenMessage={spokenMessage}
     />
   );
 }

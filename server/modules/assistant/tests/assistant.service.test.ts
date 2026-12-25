@@ -36,7 +36,9 @@ function createWorld(t: TestContext) {
       isConversation: (sessionId) => sessionId === 'own',
       reportsOn: (sessionId) => sessionId === 'handed',
       listenForReply: (id) => { chatCalls.push(`listen ${id}`); },
-      stopListening: (id) => { chatCalls.push(`stop ${id}`); },
+      startCall: (id) => { chatCalls.push(`call ${id}`); },
+      endCall: (id) => { chatCalls.push(`hang up ${id}`); },
+      disconnect: (id) => { chatCalls.push(`left ${id}`); },
     },
     gate: {
       listRemembered: () => (chatCalls.includes('forget r1') ? [] : [{ id: 'r1', label: 'Chạy npm test', createdAt: 1 }]),
@@ -425,8 +427,10 @@ test('the conversation with the assistant opens on request and is part of the st
   assert.equal(state().chat?.sessionId, 'own');
   service.receive('c1', { type: 'new-chat' });
   service.receive('c1', { type: 'speak-next-reply' });
+  service.receive('c1', { type: 'start-call' });
+  service.receive('c1', { type: 'end-call' });
   service.disconnect('c1');
-  assert.deepEqual(chatCalls, ['open', 'new', 'listen c1', 'stop c1']);
+  assert.deepEqual(chatCalls, ['open', 'new', 'listen c1', 'call c1', 'hang up c1', 'left c1']);
 });
 
 test('what was remembered is listed and can be forgotten', (t) => {

@@ -64,6 +64,8 @@ type ChatInterfaceProps = {
   fixedPermissionMode?: PermissionMode;
   /** Called when the user dictates a message instead of typing it. */
   onVoiceInput?: () => void;
+  /** What the user said in a call. Sent once per `id`, as if dictated and sent at once. */
+  spokenMessage?: { id: number; text: string } | null;
 };
 
 /**
@@ -92,6 +94,7 @@ function ChatInterface({
   onShowAllTasks,
   fixedPermissionMode,
   onVoiceInput,
+  spokenMessage = null,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
@@ -364,6 +367,15 @@ function ChatInterface({
     onVoiceInput?.();
     handleVoiceTranscript(text, send);
   }, [handleVoiceTranscript, onVoiceInput]);
+
+  // One said before this chat was opened belongs to the chat it was said in.
+  const lastSpokenIdRef = useRef(spokenMessage?.id);
+  useEffect(() => {
+    if (spokenMessage && spokenMessage.id !== lastSpokenIdRef.current) {
+      lastSpokenIdRef.current = spokenMessage.id;
+      handleVoiceTranscript(spokenMessage.text, true);
+    }
+  }, [handleVoiceTranscript, spokenMessage]);
 
   // On WebSocket reconnect, request a bounded persisted-tail sync (deferred
   // while Chat is hidden), then re-subscribe — the

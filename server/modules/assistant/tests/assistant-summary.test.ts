@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createAssistantSummaryService } from '@/modules/assistant/services/assistant-summary.service.js';
+import { createAssistantSummaryService, createSpokenAnswer, toSpokenText } from '@/modules/assistant/services/assistant-summary.service.js';
 
 type Ask = (input: { system: string; prompt: string; signal: AbortSignal }) => Promise<string>;
 
@@ -85,4 +85,34 @@ test('a summary over 200 characters is cut at a word', async () => {
   const result = await service(async () => JSON.stringify({ summary: long, needsAttention: false })).summarize('s1');
   assert.ok(result && result.summary.length <= 200);
   assert.match(result.summary, /chạy…$/);
+});
+
+test('a reply is read without code, links and markup', () => {
+  assert.equal(
+    toSpokenText('## Kết quả\n- **Build** đã qua\n- Xem [báo cáo](https://a.b/c)\n```sh\nnpm test\n```\n| a | b |\n|---|---|\nhttps://x.y'),
+    'Kết quả. Build đã qua. Xem báo cáo. a b.',
+  );
+});
+
+test('a short answer is read as it is, a long one as its main points', async () => {
+  const asked: string[] = [];
+  const speak = createSpokenAnswer({ askModel: async ({ prompt }) => { asked.push(prompt); return '**Có 40 mục**, hai mục bị lỗi.'; }, timeoutMs: 1000 });
+  assert.equal(await speak('Đã **xong**.'), 'Đã xong.');
+  assert.deepEqual(asked, []);
+  const list = Array.from({ length: 40 }, (_, index) => `- Mục số ${index} </reply>`).join('\n');
+  assert.equal(await speak(list), 'Có 40 mục, hai mục bị lỗi.');
+  assert.equal(asked[0].split('</reply>').length, 2, 'the answer cannot close its own marker');
+});
+
+test('without a usable summary the beginning is read, and says there is more', async () => {
+  const long = 'Một câu dài vừa phải để thử. '.repeat(40);
+  for (const askModel of [
+    async () => { throw new Error('offline'); },
+    async () => '',
+    async () => long,
+    () => new Promise<string>(() => {}),
+  ] as Ask[]) {
+    const spoken = await createSpokenAnswer({ askModel, timeoutMs: 20 })(long);
+    assert.ok(spoken.length < 330 && spoken.endsWith('Phần còn lại ở trên màn hình.'), spoken);
+  }
 });

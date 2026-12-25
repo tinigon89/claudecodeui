@@ -11,7 +11,7 @@ import { createAssistantGate } from '@/modules/assistant/services/assistant-gate
 import { createAssistantMonitor, type MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
 import { createLastReplyReader } from '@/modules/assistant/services/assistant-last-reply.service.js';
 import { createOutsideEndingReader } from '@/modules/assistant/services/assistant-outside-ending.service.js';
-import { askHaiku, createAssistantSummaryService } from '@/modules/assistant/services/assistant-summary.service.js';
+import { askHaiku, createAssistantSummaryService, createSpokenAnswer } from '@/modules/assistant/services/assistant-summary.service.js';
 import { createAssistantTools } from '@/modules/assistant/services/assistant-tools.service.js';
 import { moveToRecycleBin } from '@/modules/assistant/services/assistant-trash.service.js';
 import { createAssistantVoice } from '@/modules/assistant/services/assistant-voice.service.js';
@@ -27,12 +27,20 @@ const VOICES_INTERVAL_MS = 10_000;
 const VOICES_TIMEOUT_MS = 3000;
 const ANNOUNCE_WINDOW_MS = 10_000;
 const SUMMARY_TIMEOUT_MS = 15_000;
+/** Somebody is waiting to hear the answer, so its shorter version may not take long. */
+const SPOKEN_ANSWER_TIMEOUT_MS = 10_000;
 /** Enough to reach past the tool calls that can follow the last text. */
 const LAST_REPLY_PAGE_SIZE = 50;
 const TRANSCRIPT_RETRY_MS = 500;
 const CHAT_SESSIONS_KEY = 'assistant_chat_sessions';
 const REMEMBERED_KEY = 'assistant_remembered';
 const ASSISTANT_NAME = 'Trợ lý';
+/** Added while the user is in a call. Answering briefly is quicker than shortening a long answer afterwards. */
+const CALL_PROMPT = `Lúc này chủ máy đang gọi thoại: lời của họ được máy chép lại nên có thể sai chữ, và câu trả lời của bạn được đọc thành tiếng ngay.
+- Trả lời như đang nói chuyện: 1 đến 3 câu ngắn, chỉ ý chính. Không danh sách, bảng, markdown, đường dẫn hay mã.
+- Có nhiều mục thì nói tổng số và một hai mục quan trọng nhất, rồi hỏi có muốn nghe thêm không.
+- Nghe không rõ ý thì hỏi lại một câu ngắn, nhất là trước khi làm việc có tác động.`;
+
 /** Read when it is needed: this file may load before the settings in `.env` do. */
 const readWorkspace = () => path.resolve(process.env.ASSISTANT_WORKSPACE || path.join(os.homedir(), 'cloudcli-assistant'));
 
@@ -294,6 +302,7 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     isForkOf,
     readLastReply,
     isBeingViewed: (sessionId) => devices.isBeingViewed(sessionId),
+    toSpokenAnswer: createSpokenAnswer({ askModel: askHaiku, timeoutMs: SPOKEN_ANSWER_TIMEOUT_MS }),
     speak: (text, connectionId) => service.speak(text, connectionId),
     now: Date.now,
   });
@@ -399,7 +408,7 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
         createMcpServers: () => ({ assistant: createTools() }),
         // One way to drive a browser is enough, and only Chrome's goes by the gate's rules.
         excludedMcpServers: ['cloudcli-browser'],
-        systemPrompt: ASSISTANT_PROMPT,
+        systemPrompt: chat.isInCall() ? `${ASSISTANT_PROMPT}\n${CALL_PROMPT}` : ASSISTANT_PROMPT,
         memoryDirectory,
       };
     },

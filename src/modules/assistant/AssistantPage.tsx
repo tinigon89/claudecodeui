@@ -1,10 +1,12 @@
-import { Menu, Sparkles, SquarePen, Volume2, VolumeX } from 'lucide-react';
+import { Menu, Phone, Sparkles, SquarePen, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import AssistantCallBar from '@/modules/assistant/AssistantCallBar';
 import AssistantDevicePanel from '@/modules/assistant/AssistantDevicePanel';
 import AssistantRememberedPanel from '@/modules/assistant/AssistantRememberedPanel';
 import { useAssistant } from '@/modules/assistant/context/AssistantProvider';
+import { useAssistantCall } from '@/modules/assistant/hooks/useAssistantCall';
 import { toServerTimeMs } from '@/shared/serverClock';
 import type { AssistantApprovalItem, AssistantChat, AssistantFinishedItem, AssistantRunningItem } from '@/shared/types';
 import { Button, Card, ScrollArea } from '@/shared/ui';
@@ -23,7 +25,11 @@ type AssistantPageProps = {
   onMenuClick: () => void;
   onOpenSession: (sessionId: string) => void;
   /** Draws the conversation; the chat itself belongs to the workspace, which has its connection. */
-  renderChat: (chat: AssistantChat, onVoiceInput: () => void) => ReactNode;
+  renderChat: (chat: AssistantChat, voice: {
+    onVoiceInput: () => void;
+    /** What was last said in a call, to be sent once. */
+    spokenMessage: { id: number; text: string } | null;
+  }) => ReactNode;
 };
 
 type SessionRowProps = {
@@ -150,6 +156,9 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
   // The assistant's own requests are answered in the conversation, on this same page.
   const board = state && { ...state.board, waiting: state.board.waiting.filter((item) => item.sessionId !== chat?.sessionId) };
 
+  const requestId = state?.board.waiting.find((item) => item.sessionId === chat?.sessionId)?.requestId ?? null;
+  const call = useAssistantCall(requestId);
+
   // They are about the reports, and a phone has no room for them beside the chat's buttons.
   const reportButtonClass = cn(ACTION_CLASS, !isBoardShown && 'hidden sm:inline-flex');
 
@@ -200,6 +209,22 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
             >
               <SquarePen />
             </Button>
+            {!call.phase && (
+              <Button
+                variant="outline"
+                size="sm"
+                className={ACTION_CLASS}
+                aria-label="Gọi trợ lý"
+                title="Gọi trợ lý: nói chuyện rảnh tay"
+                disabled={!connected || !chat}
+                onClick={() => {
+                  setIsBoardShown(false);
+                  void call.start();
+                }}
+              >
+                <Phone />
+              </Button>
+            )}
             <Button variant="outline" size="sm" className={reportButtonClass} disabled={!connected} onClick={readSummary}>Nghe tóm tắt</Button>
             <Button
               variant="outline"
@@ -219,6 +244,8 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
         )}
       </header>
 
+      <AssistantCallBar call={call} />
+
       <div role="status">
         {!connected && (
           <p className="border-b border-border/50 bg-muted px-4 py-2 text-sm text-muted-foreground">
@@ -230,7 +257,7 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
       <div className="flex min-h-0 flex-1">
         <section aria-label="Trò chuyện" className={cn('min-h-0 min-w-0 flex-1 xl:block', isBoardShown && 'hidden')}>
           {chat
-            ? renderChat(chat, speakNextReply)
+            ? renderChat(chat, { onVoiceInput: speakNextReply, spokenMessage: call.spokenMessage })
             : <p className="p-8 text-center text-sm text-muted-foreground">Đang mở cuộc trò chuyện…</p>}
         </section>
         <ScrollArea

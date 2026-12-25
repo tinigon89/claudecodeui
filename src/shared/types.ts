@@ -2129,7 +2129,8 @@ export type AssistantRemembered = { id: string; label: string; createdAt: number
 /** A server message on `/assistant-ws`. `speak` reaches only the tabs that must say it. */
 export type AssistantFrame =
   | { type: 'state'; state: AssistantState }
-  | { type: 'speak'; text: string; voice: string | null };
+  /** `isReply`: it answers the user, rather than reporting on some session. */
+  | { type: 'speak'; text: string; voice: string | null; isReply?: boolean };
 
 // ---------------------------
 

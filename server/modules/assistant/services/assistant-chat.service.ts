@@ -5,34 +5,12 @@ const REPORTED_BY_CHAT_MS = 60_000;
 /** Long enough for a turn that cannot start to say so. */
 const START_CHECK_MS = 300;
 const MAX_REPLY_CHARS = 8000;
-const MAX_SPOKEN_CHARS = 600;
 
 type TurnResult = { started: boolean; error: string | null };
 
 const logFailure = (what: string) => (error: unknown) => {
   console.error(`[Assistant] ${what}`, { error: error instanceof Error ? error.message : String(error) });
 };
-
-/** A chat reply without what a voice cannot read: code, links and markup. */
-export function toSpokenText(reply: string): string {
-  const spoken = reply
-    .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ')
-    .replace(/^\s*(#{1,6}|[-*+]|>)\s+/gm, '')
-    .replace(/[*`#|]|__/g, ' ')
-    // A line without a full stop would run into the next one.
-    .replace(/([^\s.!?:;,…])[ \t]*\n+/g, '$1. ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (spoken.length <= MAX_SPOKEN_CHARS) {
-    return spoken;
-  }
-  const head = spoken.slice(0, MAX_SPOKEN_CHARS);
-  const lastStop = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
-  return lastStop > 0 ? head.slice(0, lastStop + 1) : `${head.slice(0, head.lastIndexOf(' '))}…`;
-}
 
 /**
  * Used by the Assistant module: the conversation with the assistant, and the
@@ -53,6 +31,8 @@ export function createAssistantChat(deps: {
   isForkOf(sessionId: string, sessionIds: string[]): boolean;
   readLastReply(sessionId: string): Promise<string | null>;
   isBeingViewed(sessionId: string): boolean;
+  /** What to say aloud of a reply. */
+  toSpokenAnswer(reply: string): Promise<string>;
   /** Without a connection: on the devices chosen for reports. */
   speak(text: string, connectionId?: string): void;
   now(): number;
@@ -61,6 +41,8 @@ export function createAssistantChat(deps: {
   const reportedAt = new Map<string, number>();
   /** Tabs whose user asked aloud and waits to hear the answer. */
   const listeners = new Set<string>();
+  /** Tabs in a call, which hear every answer. */
+  const callers = new Set<string>();
   let reports: string[] = [];
   /** The conversation now taking an automatic turn, which stays that one when the user starts another. */
   let answeringIn: string | null = null;
@@ -122,20 +104,22 @@ export function createAssistantChat(deps: {
     deliverReports();
   };
 
-  const speakAnswer = async (sessionId: string, wasAutomatic: boolean): Promise<void> => {
+  const speakAnswer = async (sessionId: string, wasAutomatic: boolean, result: ReturnType<typeof deps.readRunResult>): Promise<void> => {
     // Who asked aloud during an automatic turn still waits for their own answer.
-    const connections = wasAutomatic ? [] : [...listeners];
-    connections.forEach((connectionId) => listeners.delete(connectionId));
-    if (connections.length === 0 && (!wasAutomatic || deps.isBeingViewed(sessionId))) {
+    const connections = new Set(wasAutomatic ? callers : [...callers, ...listeners]);
+    if (!wasAutomatic) {
+      listeners.clear();
+    }
+    if (connections.size === 0 && (!wasAutomatic || deps.isBeingViewed(sessionId))) {
       return;
     }
-    const reply = toSpokenText(await deps.readLastReply(sessionId) ?? '');
-    if (!reply) {
-      return;
-    }
-    if (connections.length > 0) {
-      connections.forEach((connectionId) => deps.speak(reply, connectionId));
-    } else {
+    // A turn that failed or was stopped has no answer of its own; the transcript would give the one before it.
+    const written = result ? result.reply : await deps.readLastReply(sessionId).catch(() => null);
+    const reply = result?.outcome === 'stopped' ? 'Đã dừng.' : written ? await deps.toSpokenAnswer(written) : '';
+    if (connections.size > 0) {
+      // Somebody is waiting for a voice, so silence would be the worst answer.
+      connections.forEach((connectionId) => deps.speak(reply || 'Mình chưa trả lời được, bạn xem trên màn hình nhé.', connectionId));
+    } else if (reply) {
       deps.speak(`Trợ lý báo. ${reply}`);
     }
   };
@@ -168,8 +152,19 @@ export function createAssistantChat(deps: {
       listeners.add(connectionId);
     },
 
-    stopListening(connectionId: string): void {
+    startCall(connectionId: string): void {
+      callers.add(connectionId);
+    },
+
+    endCall(connectionId: string): void {
+      callers.delete(connectionId);
+    },
+
+    isInCall: (): boolean => callers.size > 0,
+
+    disconnect(connectionId: string): void {
       listeners.delete(connectionId);
+      callers.delete(connectionId);
     },
 
     /** Sends the user's approved message to another session. Resolves to an error text, or null once it runs. */
@@ -201,7 +196,7 @@ export function createAssistantChat(deps: {
         answeringIn = null;
       }
       if (wasAutomatic || sessionId === readSessionIds()[0]) {
-        void speakAnswer(sessionId, wasAutomatic).catch(logFailure('Could not read out an answer'));
+        void speakAnswer(sessionId, wasAutomatic, deps.readRunResult(sessionId)).catch(logFailure('Could not read out an answer'));
         deliverReports();
       }
     },

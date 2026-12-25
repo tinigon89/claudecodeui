@@ -2,27 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { transcribeVoice } from '@/shared/api';
 import type { VoiceInputState } from '@/shared/types';
-
-// Mobile-safe recording: iOS Safari 18.4+ supports webm/opus; older iOS needs mp4.
-const MIME_CANDIDATES = [
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/mp4',
-  'audio/ogg;codecs=opus',
-  'audio/ogg',
-];
-
-function pickMime(): string {
-  for (const t of MIME_CANDIDATES) {
-    try {
-      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) return t;
-    } catch {
-      /* isTypeSupported can throw on some iOS versions */
-    }
-  }
-  return '';
-}
-
+import { createAudioRecorder, getRecordingFileName } from '@/shared/utils';
 
 /**
  * Push-to-talk dictation. Records the mic, uploads to /api/voice/transcribe
@@ -71,8 +51,7 @@ export function useVoiceInput(
         return;
       }
       streamRef.current = stream;
-      const mimeType = pickMime();
-      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const rec = createAudioRecorder(stream);
       recorderRef.current = rec;
       chunksRef.current = [];
 
@@ -95,8 +74,7 @@ export function useVoiceInput(
         }
         setState('transcribing');
         try {
-          const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-          const res = await transcribeVoice(blob, `recording.${ext}`);
+          const res = await transcribeVoice(blob, getRecordingFileName(type));
           if (!res.ok) throw new Error(`transcribe ${res.status}`);
           const data = await res.json();
           if (cancelledRef.current) return;
