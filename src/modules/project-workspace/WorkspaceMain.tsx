@@ -15,6 +15,7 @@ import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceStateView from '@/modules/project-workspace/WorkspaceStateView';
 import WorkspaceErrorBoundary from '@/modules/project-workspace/WorkspaceErrorBoundary';
+import { useIsMember } from '@/modules/auth';
 
 type WorkspaceMainProps = {
   selectedProject: Project | null;
@@ -77,7 +78,11 @@ function WorkspaceMain({
   const [revealDirectory, setRevealDirectory] = useState<DirectoryRevealRequest | null>(null);
 
   const shouldShowTasksTab = Boolean(tasksEnabled && isTaskMasterInstalled);
-  const shouldShowBrowserTab = browserUseEnabled;
+  const isMember = useIsMember();
+  const shouldShowBrowserTab = browserUseEnabled && !isMember;
+  // A tab remembered from an admin's sign-in on this browser may be one a member
+  // does not have; its panel must not mount and open a refused connection.
+  const isForbiddenTab = isMember && (activeTab === 'shell' || activeTab.startsWith('plugin:'));
 
   const {
     editingFile,
@@ -110,6 +115,12 @@ function WorkspaceMain({
       setActiveTab('chat');
     }
   }, [shouldShowBrowserTab, activeTab, setActiveTab]);
+
+  useEffect(() => {
+    if (isForbiddenTab) {
+      setActiveTab('chat');
+    }
+  }, [isForbiddenTab, setActiveTab]);
 
   // Stable so React.memo(ChatInterface) can bail out: an inline arrow here made
   // every WorkspaceMain render re-render the whole chat tree, including during
@@ -198,7 +209,7 @@ function WorkspaceMain({
             </div>
           )}
 
-          {activeTab === 'shell' && (
+          {!isForbiddenTab && activeTab === 'shell' && (
             <div className="h-full w-full overflow-hidden">
               <StandaloneShell
                 project={selectedProject}
@@ -229,7 +240,7 @@ function WorkspaceMain({
             </div>
           )}
 
-          {activeTab.startsWith('plugin:') && (
+          {!isForbiddenTab && activeTab.startsWith('plugin:') && (
             <div className="h-full overflow-hidden">
               <PluginTabContent
                 pluginName={activeTab.replace('plugin:', '')}

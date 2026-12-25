@@ -20,6 +20,7 @@ const AUTH = { user: { id: 1 }, token: 'token', isLoading: false };
 
 vi.mock('@/modules/auth', () => ({
   useAuth: () => AUTH,
+  useIsMember: () => false,
 }));
 
 vi.mock('@/modules/plugins', () => ({

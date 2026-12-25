@@ -11,6 +11,7 @@ import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
 import SidebarRecentConversations from '@/modules/sidebar/SidebarRecentConversations';
 import SidebarPinnedSessions from '@/modules/sidebar/SidebarPinnedSessions';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
+import { useIsMember } from '@/modules/auth';
 
 function HighlightedSnippet({ snippet, highlights }: { snippet: string; highlights: { start: number; end: number }[] }) {
   const parts: ReactNode[] = [];
@@ -177,6 +178,8 @@ export default function SidebarContent({
   projectListProps,
   t,
 }: SidebarContentProps) {
+  // Members cannot restore or permanently delete archived items.
+  const isMember = useIsMember();
   // Keep each project's disclosure choice while the archive is filtered or reloaded.
   const [collapsedArchiveProjects, setCollapsedArchiveProjects] = useState(() => new Set<string>());
   const archiveId = useId();
@@ -588,15 +591,17 @@ export default function SidebarContent({
                           {project.fullPath}
                         </p>
                       </div>
-                      <button
-                        className="flex h-7 flex-shrink-0 items-center gap-1.5 rounded-lg border border-emerald-600/15 bg-emerald-500/10 px-2 text-[10px] font-medium text-emerald-700 transition-all hover:border-emerald-600/25 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:text-emerald-300"
-                        onClick={() => onRestoreArchivedProject(project.projectId)}
-                        title={t('archived.restoreProject', 'Restore workspace')}
-                        aria-label={`${t('archived.restoreProject', 'Restore workspace')}: ${project.displayName}`}
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        {t('archived.restoreAction', 'Restore')}
-                      </button>
+                      {!isMember && (
+                        <button
+                          className="flex h-7 flex-shrink-0 items-center gap-1.5 rounded-lg border border-emerald-600/15 bg-emerald-500/10 px-2 text-[10px] font-medium text-emerald-700 transition-all hover:border-emerald-600/25 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:text-emerald-300"
+                          onClick={() => onRestoreArchivedProject(project.projectId)}
+                          title={t('archived.restoreProject', 'Restore workspace')}
+                          aria-label={`${t('archived.restoreProject', 'Restore workspace')}: ${project.displayName}`}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {t('archived.restoreAction', 'Restore')}
+                        </button>
+                      )}
                       {projectSessions.length > 0 && renderArchiveProjectToggle(project.projectId, project.displayName)}
                     </div>
                     {projectSessions.length > 0 && (
@@ -729,24 +734,26 @@ export default function SidebarContent({
                             </div>
                           </div>
                         </button>
-                        <div className="flex flex-shrink-0 items-center gap-0.5">
-                          <button
-                            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-emerald-500/10 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:hover:text-emerald-300"
-                            onClick={() => onRestoreArchivedSession(session.sessionId)}
-                            title={t('archived.restore', 'Restore session')}
-                            aria-label={`${t('archived.restore', 'Restore session')}: ${session.sessionTitle}`}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
-                            onClick={() => onDeleteArchivedSession(session)}
-                            title={t('archived.deletePermanently', 'Delete permanently')}
-                            aria-label={`${t('archived.deletePermanently', 'Delete permanently')}: ${session.sessionTitle}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        {!isMember && (
+                          <div className="flex flex-shrink-0 items-center gap-0.5">
+                            <button
+                              className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-emerald-500/10 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:hover:text-emerald-300"
+                              onClick={() => onRestoreArchivedSession(session.sessionId)}
+                              title={t('archived.restore', 'Restore session')}
+                              aria-label={`${t('archived.restore', 'Restore session')}: ${session.sessionTitle}`}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
+                              onClick={() => onDeleteArchivedSession(session)}
+                              title={t('archived.deletePermanently', 'Delete permanently')}
+                              aria-label={`${t('archived.deletePermanently', 'Delete permanently')}: ${session.sessionTitle}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

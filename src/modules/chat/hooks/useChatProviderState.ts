@@ -12,6 +12,7 @@ import type { PendingPermissionRequest, PermissionMode,
   SessionEstablishedContext } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { useIsMember } from '@/modules/auth';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -71,6 +72,9 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
+
+/** The only mode offered to members. */
+const MEMBER_PERMISSION_MODES: PermissionMode[] = ['acceptEdits'];
 
 type ProviderCapabilities = {
   provider: LLMProvider;
@@ -185,10 +189,12 @@ export function useChatProviderState({
   // storage per render because switching it has to reset the model menu, the
   // permission mode and the session in one commit.
   const [storedProvider, setProvider] = useState<LLMProvider>(readSelectedProvider);
+  // Members may only start Claude sessions, in accept-edits mode.
+  const isMember = useIsMember();
   // An open session runs under its own provider. Derived rather than synced
   // by an effect, so nothing ever sees the composer's previous provider for a
   // render after navigation and saves a selection under the wrong one.
-  const provider = selectedSession?.__provider ?? storedProvider;
+  const provider = selectedSession?.__provider ?? (isMember ? 'claude' : storedProvider);
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
@@ -321,12 +327,16 @@ export function useChatProviderState({
   }, []);
 
   const getPermissionModesForProvider = useCallback((targetProvider: LLMProvider): PermissionMode[] => {
+    // The server runs every member turn in this mode, whatever is asked.
+    if (isMember) {
+      return MEMBER_PERMISSION_MODES;
+    }
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
     if (capabilityModes && capabilityModes.length > 0) {
       return capabilityModes as PermissionMode[];
     }
     return FALLBACK_PERMISSION_MODES[targetProvider] ?? ['default'];
-  }, [providerCapabilities]);
+  }, [isMember, providerCapabilities]);
 
   const getDefaultPermissionModeForProvider = useCallback((targetProvider: LLMProvider): PermissionMode => {
     const modes = getPermissionModesForProvider(targetProvider);
@@ -472,8 +482,11 @@ export function useChatProviderState({
     }
 
     setProvider(selectedSession.__provider);
-    writeSelectedProvider(selectedSession.__provider);
-  }, [storedProvider, selectedSession]);
+    // Viewing someone else's non-Claude session must not change a member's choice.
+    if (!isMember) {
+      writeSelectedProvider(selectedSession.__provider);
+    }
+  }, [isMember, storedProvider, selectedSession]);
 
   // Permission prompts belong to a session, not to the transient provider
   // selection that is synchronized after navigation.
@@ -727,6 +740,10 @@ export function useChatProviderState({
   ]);
 
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
+    // A member's mode is fixed, and saving one is refused.
+    if (isMember) {
+      return;
+    }
     // A new chat that already has its id but no selected session yet records
     // the pick on that session, so it is not reverted once it is selected.
     const target = composerSessionRef.current;
@@ -802,7 +819,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [clearProjectSelectionField, isComposerTarget, provider, trackSessionSave]);
+  }, [clearProjectSelectionField, isComposerTarget, isMember, provider, trackSessionSave]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);

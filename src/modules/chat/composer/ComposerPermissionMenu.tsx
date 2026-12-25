@@ -19,6 +19,7 @@ import {
   ComposerMenuItem,
   ComposerMenuSurface,
 } from '@/modules/chat/composer/ComposerMenuPrimitives';
+import { useIsMember } from '@/modules/auth';
 
 type ModeAppearance = {
   icon: LucideIcon;
@@ -98,6 +99,8 @@ function ComposerPermissionMenu({
 }: ComposerPermissionMenuProps) {
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
+  // A member's mode is fixed: the button only names it.
+  const isMember = useIsMember();
   const close = useCallback(() => setIsOpen(false), []);
   const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close, 22 * 16);
   const modeLabel = (mode: PermissionMode) =>
@@ -129,6 +132,7 @@ function ComposerPermissionMenu({
       <button
         ref={triggerRef}
         type="button"
+        disabled={isMember}
         onClick={() => {
           updateAnchor();
           setIsOpen((current) => !current);
@@ -143,7 +147,7 @@ function ComposerPermissionMenu({
           heading,
           defaultValue: '{{mode}}: {{heading}}',
         })}
-        title={t('input.clickToChangeMode')}
+        title={isMember ? activeModeLabel : t('input.clickToChangeMode')}
       >
         <ActiveIcon className="h-4 w-4 shrink-0" />
         {/* Named, not just drawn: the mode decides what the next message may change. */}

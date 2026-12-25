@@ -9,6 +9,7 @@ import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabiliti
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
+import { useIsMember } from '@/modules/auth';
 
 type SessionOptionsProps = {
   sessionId: string;
@@ -67,6 +68,8 @@ export default function SessionOptions({
   t,
 }: SessionOptionsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Members cannot archive or delete sessions.
+  const isMember = useIsMember();
   const showRename = isEditing;
   const providerLabel = PROVIDER_LABELS[provider];
   const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
@@ -191,7 +194,7 @@ export default function SessionOptions({
               icon: GitBranch,
               onSelect: onFork,
             }] : []),
-            ...(canDelete && !isProcessing ? [{
+            ...(canDelete && !isMember && !isProcessing ? [{
               key: 'archive',
               label: 'Archive session',
               icon: Archive,

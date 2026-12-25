@@ -9,6 +9,7 @@ import { VersionUpgradeModal } from '@/modules/version-upgrade';
 import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
+import { useIsMember } from '@/modules/auth';
 
 type SidebarModalsProps = {
   projects: Project[];
@@ -69,6 +70,8 @@ export default function SidebarModals({
   installMode,
   t,
 }: SidebarModalsProps) {
+  // Members cannot create, archive or delete projects.
+  const isMember = useIsMember();
   // Settings expects project identity/path fields to be present for dropdown labels and local-scope MCP config.
   const settingsProjects = useMemo(
     () => projects.map(normalizeProjectForSettings),
@@ -77,7 +80,7 @@ export default function SidebarModals({
 
   return (
     <>
-      {showNewProject &&
+      {showNewProject && !isMember &&
         ReactDOM.createPortal(
           <ProjectCreationWizard
             onClose={onCloseNewProject}
@@ -97,7 +100,7 @@ export default function SidebarModals({
           document.body,
         )}
 
-      {pendingDeletion?.kind === 'project' &&
+      {pendingDeletion?.kind === 'project' && !isMember &&
         ReactDOM.createPortal(
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
             <div className="w-full max-w-md overflow-hidden rounded-xl border border-border bg-card shadow-2xl">

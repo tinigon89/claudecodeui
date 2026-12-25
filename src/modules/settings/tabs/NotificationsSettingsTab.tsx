@@ -8,6 +8,7 @@ import { speakNotificationText } from '@/shared/spokenSessionNames';
 import { IS_PLATFORM, playChatCompletionSound } from '@/shared/utils';
 import type { NotificationPreferencesState } from '@/shared/types';
 import KeepAwakeSettingsCard from '@/modules/settings/tabs/KeepAwakeSettingsCard';
+import { useIsMember } from '@/modules/auth';
 
 type NotificationsSettingsTabProps = {
   notificationPreferences: NotificationPreferencesState;
@@ -43,6 +44,8 @@ export default function NotificationsSettingsTab({
   onEnableDesktopNotifications,
   onDisableDesktopNotifications,
 }: NotificationsSettingsTabProps) {
+  // The webhook and keep-awake settings are the whole server's; members have neither.
+  const isMember = useIsMember();
   const { t } = useTranslation('settings');
   const { speakSessionNames } = useUiPreferences();
   const setUiPreference = useSetUiPreference();
@@ -291,9 +294,9 @@ export default function NotificationsSettingsTab({
         </div>
       </div>
 
-      <NotificationWebhookCard />
+      {!isMember && <NotificationWebhookCard />}
       {/* Hosted instances run in the cloud: there is no computer of the user's to keep awake. */}
-      {!IS_PLATFORM && <KeepAwakeSettingsCard />}
+      {!IS_PLATFORM && !isMember && <KeepAwakeSettingsCard />}
     </div>
   );
 }

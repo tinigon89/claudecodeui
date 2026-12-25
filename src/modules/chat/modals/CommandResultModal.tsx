@@ -26,6 +26,7 @@ import type {
   ProviderModelsDefinition,CommandModalPayload,CostCommandData,HelpCommandData,ModelCommandData,StatusCommandData
 } from '@/shared/types';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import { useIsMember } from '@/modules/auth';
 
 type CommandResultModalProps = {
   payload: CommandModalPayload | null;
@@ -250,6 +251,8 @@ function ModelsContent({
   const [pendingSessionModel, setPendingSessionModel] = useState<string | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [managingModels, setManagingModels] = useState(false);
+  // Members may not add models.
+  const isMember = useIsMember();
   const currentProvider = (data?.current?.provider || 'claude') as LLMProvider;
   const currentModel = activeProvider === currentProvider
     ? activeProviderModel
@@ -331,16 +334,18 @@ function ModelsContent({
             )}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setManagingModels(true)}
-          className="h-9 shrink-0 rounded-xl bg-background px-3 text-xs"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Manage models
-        </Button>
+        {!isMember && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setManagingModels(true)}
+            className="h-9 shrink-0 rounded-xl bg-background px-3 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Manage models
+          </Button>
+        )}
       </div>
 
       {showSearch && (

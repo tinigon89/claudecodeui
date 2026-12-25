@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import { api } from '@/shared/api';
 import type { FileTreeNode,Project } from '@/shared/types';
 import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
+import { useIsMember } from '@/modules/auth';
 
 // Invalid filename characters
 const INVALID_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
@@ -67,6 +68,7 @@ export function useFileTreeOperations({
   showToast,
 }: UseFileTreeOperationsOptions): UseFileTreeOperationsResult {
   const { t } = useTranslation();
+  const isMember = useIsMember();
 
   // State
   const [renamingItem, setRenamingItem] = useState<FileTreeNode | null>(null);
@@ -148,8 +150,10 @@ export function useFileTreeOperations({
 
   // Delete operations
   const handleStartDelete = useCallback((item: FileTreeNode) => {
+    // Members cannot delete files; the server refuses it.
+    if (isMember) return;
     setDeleteConfirmation({ isOpen: true, item });
-  }, []);
+  }, [isMember]);
 
   const handleCancelDelete = useCallback(() => {
     setDeleteConfirmation({ isOpen: false, item: null });

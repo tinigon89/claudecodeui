@@ -25,6 +25,7 @@ import {
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { writeSelectedProvider } from '@/shared/selectedProvider';
+import { useIsMember } from '@/modules/auth';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "claude", name: "Anthropic" },
@@ -104,6 +105,12 @@ export default function ProviderSelectionEmptyState({
   const { t } = useTranslation("chat");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [modelLibraryOpen, setModelLibraryOpen] = useState(false);
+  // Members may only use Claude, and may not add models.
+  const isMember = useIsMember();
+  const offeredProviders = useMemo(
+    () => (isMember ? PROVIDER_META.filter((meta) => meta.id === 'claude') : PROVIDER_META),
+    [isMember],
+  );
 
   const [modelSearch, setModelSearch] = useState("");
 
@@ -123,13 +130,13 @@ export default function ProviderSelectionEmptyState({
 
   /** One collapsible branch per provider, in the order the picker lists them. */
   const visibleProviderGroups = useMemo<ModelGroup[]>(
-    () => PROVIDER_META.map((meta) => ({
+    () => offeredProviders.map((meta) => ({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
       models: providerModelCatalog[meta.id]?.OPTIONS ?? [],
     })),
-    [providerModelCatalog],
+    [offeredProviders, providerModelCatalog],
   );
 
   /**
@@ -138,13 +145,13 @@ export default function ProviderSelectionEmptyState({
    * rather than promising built-in models there.
    */
   const customOnlyGroupNames = useMemo(
-    () => PROVIDER_META
+    () => offeredProviders
       .filter((meta) => {
         const catalog = providerModelCatalog[meta.id];
         return catalog?.CUSTOM_MODELS_ONLY === true && catalog.OPTIONS.some((option) => option.isCustom);
       })
       .map((meta) => meta.name),
-    [providerModelCatalog],
+    [offeredProviders, providerModelCatalog],
   );
 
   const nextTaskPrompt = t("tasks.nextTaskPrompt", {
@@ -247,16 +254,18 @@ export default function ProviderSelectionEmptyState({
                       })}
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={openModelLibrary}
-                  className="h-8 shrink-0 rounded-lg px-2.5 text-xs"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("providerSelection.addModel", { defaultValue: "Add model" })}
-                </Button>
+                {!isMember && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={openModelLibrary}
+                    className="h-8 shrink-0 rounded-lg px-2.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("providerSelection.addModel", { defaultValue: "Add model" })}
+                  </Button>
+                )}
               </div>
               <Command filter={modelSearchFilter}>
                 <CommandInput

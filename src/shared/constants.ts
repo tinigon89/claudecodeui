@@ -66,6 +66,12 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   { id: 'about', label: 'About', keywords: 'about version info', icon: Info },
 ];
 
+/**
+ * The settings tabs a member account may open. The settings dialog and sidebar
+ * and the command palette show only these to members.
+ */
+export const MEMBER_SETTINGS_TABS: readonly SettingsMainTab[] = ['appearance', 'git', 'voice', 'notifications', 'about'];
+
 // ---------------------------
 
 //----------------- CHAT REASONING EFFORT ------------

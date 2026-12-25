@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/utils';
 import type { PrdFile } from '@/shared/types';
+import { useIsMember } from '@/modules/auth';
 
 type TaskEmptyStateProps = {
   className?: string;
@@ -23,6 +24,8 @@ export default function TaskEmptyState({
   onOpenPrd,
 }: TaskEmptyStateProps) {
   const { t } = useTranslation('tasks');
+  // Setup runs in a terminal, which members do not have.
+  const isMember = useIsMember();
 
   if (!hasTaskMasterDirectory) {
     return (
@@ -46,13 +49,15 @@ export default function TaskEmptyState({
             </div>
           </div>
 
-          <button
-            onClick={onOpenSetupModal}
-            className="mx-auto flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white transition-colors hover:bg-blue-700"
-          >
-            <Terminal className="h-4 w-4" />
-            {t('notConfigured.initializeButton')}
-          </button>
+          {!isMember && (
+            <button
+              onClick={onOpenSetupModal}
+              className="mx-auto flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              <Terminal className="h-4 w-4" />
+              {t('notConfigured.initializeButton')}
+            </button>
+          )}
         </div>
       </div>
     );

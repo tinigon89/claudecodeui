@@ -11,6 +11,8 @@ import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSetti
 type AuthUser = {
   id?: number | string;
   username: string;
+  /** 'member' accounts only use the projects shared with them; older servers send no role (admin). */
+  role?: 'admin' | 'member';
   [key: string]: unknown;
 };
 
@@ -68,7 +70,8 @@ async function parseJsonSafely<T>(response: Response): Promise<T | null> {
   }
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
+/** Used by the auth module's useIsMember, which must also work where no provider is mounted. */
+export const AuthContext = createContext<AuthContextValue | null>(null);
 
 const readStoredToken = (): string | null => localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
 

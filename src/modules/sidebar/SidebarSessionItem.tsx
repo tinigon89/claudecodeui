@@ -13,6 +13,7 @@ import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSes
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
+import { useIsMember } from '@/modules/auth';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -94,6 +95,8 @@ function SidebarSessionItem({
   const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
     useProviderSessionIdCopy(session.id, providerLabel);
 
+  // Members cannot archive or delete sessions.
+  const isMember = useIsMember();
   // The mobile sheet follows the same capability and running-session rules as
   // the desktop SessionOptions menu. The capability request is shared by rows.
   const forkableProviders = useSessionForkingProviders();
@@ -380,7 +383,7 @@ function SidebarSessionItem({
                   </button>
                 )}
 
-                {!isProcessing && (
+                {!isProcessing && !isMember && (
                   <>
                     <button
                       type="button"

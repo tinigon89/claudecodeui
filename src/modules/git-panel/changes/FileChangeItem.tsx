@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { FileStatusCode } from '@/shared/types';
 import { getStatusBadgeClass, getStatusLabelKey } from '@/modules/git-panel/utils/gitPanelUtils';
 import GitDiffViewer from '@/modules/git-panel/GitDiffViewer';
+import { useIsMember } from '@/modules/auth';
 
 type FileChangeItemProps = {
   filePath: string;
@@ -36,6 +37,8 @@ export default function FileChangeItem({
   onRequestFileAction,
 }: FileChangeItemProps) {
   const { t } = useTranslation();
+  // Discarding changes and deleting untracked files destroy work; members can do neither.
+  const isMember = useIsMember();
   const statusLabel = t(getStatusLabelKey(status));
   const badgeClass = getStatusBadgeClass(status);
 
@@ -74,7 +77,7 @@ export default function FileChangeItem({
           </span>
 
           <span className="flex items-center gap-1">
-            {(status === 'M' || status === 'D' || status === 'U') && (
+            {!isMember && (status === 'M' || status === 'D' || status === 'U') && (
               <button
                 onClick={(event) => {
                   event.stopPropagation();

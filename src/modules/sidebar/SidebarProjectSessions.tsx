@@ -9,6 +9,7 @@ import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
 import { buildProjectSessionTree } from '@/modules/sidebar/utils/projectSessionTree';
+import { useIsMember } from '@/modules/auth';
 
 const FORK_INDENT_PX = 12;
 const MAX_FORK_INDENT_DEPTH = 4;
@@ -101,6 +102,7 @@ export default function SidebarProjectSessions({
   onDeleteSelectedSessions,
   t,
 }: SidebarProjectSessionsProps) {
+  const isMember = useIsMember();
   const isCompact = useCompactSidebar();
   const pins = useSessionPins();
   const treeRows = useMemo(() => {
@@ -224,7 +226,8 @@ export default function SidebarProjectSessions({
         </Button>
       )}
 
-      {(isSelecting || (initialSessionsLoaded && selectableSessionIds.length > 0)) && (
+      {/* Bulk selection only deletes, which members cannot do. */}
+      {!isMember && (isSelecting || (initialSessionsLoaded && selectableSessionIds.length > 0)) && (
         <div className={cn('space-y-1', isCompact && 'px-3')}>
           {isSelecting ? (
             <>

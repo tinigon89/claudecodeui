@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Copy, Download, FileText, FolderPlus, Pencil, RefreshCw, Trash2, Upload, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@/shared/utils';
+import { useIsMember } from '@/modules/auth';
 
 type FileContextItem = {
   name: string;
@@ -73,6 +74,8 @@ export default function FileContextMenu({
   className?: string;
 }) {
   const { t } = useTranslation();
+  // Members cannot delete files.
+  const isMember = useIsMember();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -205,6 +208,8 @@ export default function FileContextMenu({
     ];
   }, [item, onCopyPath, onDelete, onDownload, onNewFile, onNewFolder, onRefresh, onRename, onUpload, t]);
 
+  const offeredActions = isMember ? menuActions.filter((action) => action.key !== 'delete') : menuActions;
+
   useEffect(() => {
     if (!isMenuOpen) {
       return;
@@ -295,7 +300,7 @@ export default function FileContextMenu({
               <span className="ml-2 text-sm text-muted-foreground">{t('fileTree.context.loading', 'Loading...')}</span>
             </div>
           ) : (
-            menuActions.map((action) => (
+            offeredActions.map((action) => (
               <Fragment key={action.key}>
                 {action.showDividerBefore && <div className="mx-2 my-1 h-px bg-border" />}
                 <button

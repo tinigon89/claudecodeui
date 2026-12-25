@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { ConfirmationRequest, GitRemoteStatus } from '@/shared/types';
 import NewBranchModal from '@/modules/git-panel/modals/NewBranchModal';
+import { useIsMember } from '@/modules/auth';
 
 type BranchesViewProps = {
   isMobile: boolean;
@@ -36,6 +37,7 @@ type BranchRowProps = {
 
 function BranchRow({ name, isCurrent, isRemote, aheadCount, behindCount, isMobile, onSwitch, onDelete }: BranchRowProps) {
   const { t } = useTranslation();
+  const isMember = useIsMember();
   return (
     <div
       className={`group flex items-center gap-3 border-b border-border/40 px-4 transition-colors hover:bg-accent/40 ${
@@ -96,13 +98,15 @@ function BranchRow({ name, isCurrent, isRemote, aheadCount, behindCount, isMobil
             >
               {t('git:branches.switch')}
             </button>
-            <button
-              onClick={onDelete}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-              title={t('git:branches.deleteTo', { name })}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {!isMember && (
+              <button
+                onClick={onDelete}
+                className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                title={t('git:branches.deleteTo', { name })}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </>
         ) : null}
       </div>

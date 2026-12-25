@@ -29,7 +29,7 @@ import {
 } from '@/shared/ui';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { usePaletteOps } from '@/modules/command-palette/context/PaletteOpsContext';
-import { SETTINGS_MAIN_TABS } from '@/shared/constants';
+import { MEMBER_SETTINGS_TABS, SETTINGS_MAIN_TABS } from '@/shared/constants';
 import type { AppTab, Project } from '@/shared/types';
 import { useSessionsSource } from '@/modules/command-palette/hooks/useSessionsSource';
 import { useFilesSource } from '@/modules/command-palette/hooks/useFilesSource';
@@ -37,6 +37,7 @@ import { useCommitsSource } from '@/modules/command-palette/hooks/useCommitsSour
 import { useSessionMessageSearch } from '@/modules/command-palette/hooks/useSessionMessageSearch';
 import { useBranchesSource } from '@/modules/command-palette/hooks/useBranchesSource';
 import { useGitActions } from '@/modules/command-palette/hooks/useGitActions';
+import { useIsMember } from '@/modules/auth';
 
 type Page = 'actions' | 'files' | 'sessions' | 'commits' | 'branches';
 
@@ -69,6 +70,7 @@ function CommandPalette({
   const { toggleDarkMode } = useTheme();
   const navigate = useNavigate();
   const ops = usePaletteOps();
+  const isMember = useIsMember();
 
   const page = pages.at(-1);
 
@@ -217,7 +219,7 @@ function CommandPalette({
 
             {showActions && (
               <CommandGroup heading={t('commandPalette.groupNavigate')}>
-                {NAV_TABS.map((tab) => (
+                {NAV_TABS.filter((tab) => !isMember || tab.id !== 'shell').map((tab) => (
                   <CommandItem
                     key={tab.id as string}
                     value={`${t(tab.labelKey)} ${tab.keywords}`}
@@ -257,7 +259,7 @@ function CommandPalette({
 
             {showActions && (
               <CommandGroup heading={t('commandPalette.groupSettings')}>
-                {SETTINGS_MAIN_TABS.map(({ id, label, keywords, icon: Icon }) => (
+                {SETTINGS_MAIN_TABS.filter(({ id }) => !isMember || MEMBER_SETTINGS_TABS.includes(id)).map(({ id, label, keywords, icon: Icon }) => (
                   <CommandItem
                     key={id}
                     value={`Settings ${label} ${keywords}`}

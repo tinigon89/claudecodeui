@@ -7,6 +7,7 @@ import { Tooltip, PillBar, Pill } from '@/shared/ui';
 import type { AppTab } from '@/shared/types';
 import { getLocalizedPluginText } from '@/shared/utils';
 import { usePlugins, PluginIcon } from '@/modules/plugins';
+import { useIsMember } from '@/modules/auth';
 
 type WorkspaceTabsProps = {
   activeTab: AppTab;
@@ -62,15 +63,17 @@ export default function WorkspaceTabs({
 }: WorkspaceTabsProps) {
   const { t, i18n } = useTranslation(['common', 'settings']);
   const { plugins } = usePlugins();
+  const isMember = useIsMember();
 
   const builtInTabs: BuiltInTab[] = [
-    ...BASE_TABS,
-    ...(shouldShowBrowserTab ? [BROWSER_TAB] : []),
+    // Members have no terminal or browser, and the server refuses them plugins.
+    ...BASE_TABS.filter((tab) => !isMember || tab.id !== 'shell'),
+    ...(shouldShowBrowserTab && !isMember ? [BROWSER_TAB] : []),
     ...(shouldShowTasksTab ? [TASKS_TAB] : []),
   ];
 
   const pluginTabs: PluginTab[] = plugins
-    .filter((p) => p.enabled)
+    .filter((p) => p.enabled && !isMember)
     .map((p) => ({
       kind: 'plugin',
       id: `plugin:${p.name}` as AppTab,

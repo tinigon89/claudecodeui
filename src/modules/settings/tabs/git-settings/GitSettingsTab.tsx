@@ -5,10 +5,13 @@ import { useGitSettings } from '@/modules/settings/hooks/useGitSettings';
 import { Button, Input } from '@/shared/ui';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsSection from '@/modules/settings/SettingsSection';
+import { useIsMember } from '@/modules/auth';
 
 /** Rendered by Settings for the "git" tab, configuring the commit identity and git preferences. */
 export default function GitSettingsTab() {
   const { t } = useTranslation('settings');
+  // The identity is the whole machine's, so members may read it but not save it.
+  const isMember = useIsMember();
   const {
     gitName,
     setGitName,
@@ -38,7 +41,7 @@ export default function GitSettingsTab() {
                 value={gitName}
                 onChange={(event) => setGitName(event.target.value)}
                 placeholder="John Doe"
-                disabled={isLoading}
+                disabled={isLoading || isMember}
                 className="w-full"
               />
               <p className="mt-1 text-xs text-muted-foreground">{t('git.name.help')}</p>
@@ -54,27 +57,29 @@ export default function GitSettingsTab() {
                 value={gitEmail}
                 onChange={(event) => setGitEmail(event.target.value)}
                 placeholder="john@example.com"
-                disabled={isLoading}
+                disabled={isLoading || isMember}
                 className="w-full"
               />
               <p className="mt-1 text-xs text-muted-foreground">{t('git.email.help')}</p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={saveGitConfig}
-                disabled={isSaving || !gitName.trim() || !gitEmail.trim()}
-              >
-                {isSaving ? t('git.actions.saving') : t('git.actions.save')}
-              </Button>
+            {!isMember && (
+              <div className="flex items-center gap-2">
+                <Button
+                  onClick={saveGitConfig}
+                  disabled={isSaving || !gitName.trim() || !gitEmail.trim()}
+                >
+                  {isSaving ? t('git.actions.saving') : t('git.actions.save')}
+                </Button>
 
-              {saveStatus === 'success' && (
-                <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
-                  <Check className="h-4 w-4" />
-                  {t('git.status.success')}
-                </div>
-              )}
-            </div>
+                {saveStatus === 'success' && (
+                  <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
+                    <Check className="h-4 w-4" />
+                    {t('git.status.success')}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </SettingsCard>
       </SettingsSection>

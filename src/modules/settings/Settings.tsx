@@ -18,6 +18,8 @@ import AboutTab from '@/modules/settings/tabs/AboutTab';
 import { useSettingsController } from '@/modules/settings/hooks/useSettingsController';
 import { useWebPush } from '@/modules/settings/hooks/useWebPush';
 import type { AgentSettingsProject } from '@/shared/types';
+import { useIsMember } from '@/modules/auth';
+import { MEMBER_SETTINGS_TABS } from '@/shared/constants';
 
 type SettingsProps = {
   isOpen: boolean;
@@ -44,7 +46,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
   ), []);
   const [desktopNotificationsState, setDesktopNotificationsState] = useState<DesktopNotificationsState | null>(null);
   const {
-    activeTab,
+    activeTab: requestedTab,
     setActiveTab,
     saveStatus,
     projectSortOrder,
@@ -69,6 +71,10 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
     isOpen,
     initialTab
   });
+
+  const isMember = useIsMember();
+  // Members land on Appearance when asked (or defaulted) to a tab they do not have.
+  const activeTab = isMember && !MEMBER_SETTINGS_TABS.includes(requestedTab) ? 'appearance' : requestedTab;
 
   const {
     permission: pushPermission,

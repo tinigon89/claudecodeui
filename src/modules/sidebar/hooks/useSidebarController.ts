@@ -15,6 +15,7 @@ import {
   readLegacyStarredProjectIds,
   readProjectSortOrder,
 } from '@/modules/sidebar/utils/sidebarStoredPreferences';
+import { useIsMember } from '@/modules/auth';
 
 
 const EXPANDED_PROJECTS_STORAGE_KEY = 'cloudcli-expanded-projects';
@@ -140,6 +141,7 @@ export function useSidebarController({
   // session cannot both be mid-rename. See ActiveSidebarRename.
   const [activeRename, setActiveRename] = useState<ActiveSidebarRename | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
+  const isMember = useIsMember();
   const [initialSessionsLoaded, setInitialSessionsLoaded] = useState<Set<string>>(new Set());
   const [currentTime, setCurrentTime] = useState(new Date());
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
@@ -366,6 +368,12 @@ export function useSidebarController({
       return;
     }
 
+    // Starring is refused to members. The ids stay stored for an admin who later
+    // signs in on this browser.
+    if (isMember) {
+      return;
+    }
+
     migrationStartedRef.current = true;
 
     const migrateLegacyStars = async () => {
@@ -380,7 +388,7 @@ export function useSidebarController({
     };
 
     void migrateLegacyStars();
-  }, [onRefresh]);
+  }, [isMember, onRefresh]);
 
   useEffect(() => {
     void fetchArchivedSessions();

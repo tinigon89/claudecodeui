@@ -2,6 +2,7 @@ import { FileText, GitBranch, GitCompare, GitFork, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next';
 
 import type { GitPanelView } from '@/shared/types';
+import { useIsMember } from '@/modules/auth';
 
 type GitViewTabsProps = {
   activeView: GitPanelView;
@@ -21,6 +22,9 @@ const TABS: { id: GitPanelView; labelKey: string; Icon: typeof FileText }[] = [
 /** Rendered by GitPanel to switch between its changes, compare, commits, branches and worktrees views. */
 export default function GitViewTabs({ activeView, isHidden, changeCount, onChange }: GitViewTabsProps) {
   const { t } = useTranslation();
+  // The server refuses members the worktrees API.
+  const isMember = useIsMember();
+  const tabs = isMember ? TABS.filter((tab) => tab.id !== 'worktrees') : TABS;
   return (
     <div
       className={`border-b border-border/60 transition-all duration-300 ease-in-out ${
@@ -32,7 +36,7 @@ export default function GitViewTabs({ activeView, isHidden, changeCount, onChang
         role="tablist"
         aria-label={t('git:tabs.ariaLabel')}
       >
-        {TABS.map(({ id, labelKey, Icon }) => (
+        {tabs.map(({ id, labelKey, Icon }) => (
           <button
             key={id}
             type="button"

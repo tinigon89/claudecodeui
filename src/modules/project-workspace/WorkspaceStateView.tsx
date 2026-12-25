@@ -2,6 +2,7 @@ import { Folder } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
+import { useIsMember } from '@/modules/auth';
 
 type WorkspaceStateViewProps = {
   mode: 'loading' | 'empty';
@@ -11,6 +12,8 @@ type WorkspaceStateViewProps = {
 
 /** Rendered by WorkspaceMain instead of the workspace while projects load or when none is selected. */
 export default function WorkspaceStateView({ mode, isMobile, onMenuClick }: WorkspaceStateViewProps) {
+  // Members cannot create projects, so the tip about it is not for them.
+  const isMember = useIsMember();
   const { t } = useTranslation();
 
   const isLoading = mode === 'loading';
@@ -48,11 +51,13 @@ export default function WorkspaceStateView({ mode, isMobile, onMenuClick }: Work
             </div>
             <h2 className="mb-2 text-xl font-semibold text-foreground">{t('mainContent.chooseProject')}</h2>
             <p className="mb-5 text-sm leading-relaxed text-muted-foreground">{t('mainContent.selectProjectDescription')}</p>
-            <div className="rounded-xl border border-primary/10 bg-primary/5 p-3.5">
-              <p className="text-sm text-primary">
-                <strong>{t('mainContent.tip')}:</strong> {isMobile ? t('mainContent.createProjectMobile') : t('mainContent.createProjectDesktop')}
-              </p>
-            </div>
+            {!isMember && (
+              <div className="rounded-xl border border-primary/10 bg-primary/5 p-3.5">
+                <p className="text-sm text-primary">
+                  <strong>{t('mainContent.tip')}:</strong> {isMobile ? t('mainContent.createProjectMobile') : t('mainContent.createProjectDesktop')}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}

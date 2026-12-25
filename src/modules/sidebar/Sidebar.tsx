@@ -13,6 +13,7 @@ import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
 import SidebarContent from '@/modules/sidebar/SidebarContent';
 import SidebarModals from '@/modules/sidebar/SidebarModals';
 import { SessionPinsProvider } from '@/modules/sidebar/SessionPinsProvider';
+import { useIsMember } from '@/modules/auth';
 
 type SidebarProps = {
   projects: Project[];
@@ -63,6 +64,8 @@ function Sidebar({
   onCloseSettings,
   isMobile,
 }: SidebarProps) {
+  // Members cannot run updates or restart the server, so none is announced.
+  const isMember = useIsMember();
   const { t } = useTranslation(['sidebar', 'common']);
   const { isPWA } = useDeviceSettings({ trackMobile: false });
   const { updateAvailable, restartRequired, latestVersion, currentVersion, releaseInfo, installMode } = useVersionCheck(
@@ -268,8 +271,8 @@ function Sidebar({
         <SidebarCollapsed
           onExpand={handleExpandSidebar}
           onShowSettings={onShowSettings}
-          updateAvailable={updateAvailable}
-          restartRequired={restartRequired}
+          updateAvailable={!isMember && updateAvailable}
+          restartRequired={!isMember && restartRequired}
           onShowVersionModal={() => setShowVersionModal(true)}
           t={t}
         />
@@ -343,8 +346,8 @@ function Sidebar({
             isRefreshing={isRefreshing}
             onCreateProject={() => setShowNewProject(true)}
             onCollapseSidebar={handleCollapseSidebar}
-            updateAvailable={updateAvailable}
-            restartRequired={restartRequired}
+            updateAvailable={!isMember && updateAvailable}
+            restartRequired={!isMember && restartRequired}
             releaseInfo={releaseInfo}
             latestVersion={latestVersion}
             currentVersion={currentVersion}

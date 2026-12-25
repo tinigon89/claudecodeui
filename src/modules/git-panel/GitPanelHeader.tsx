@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { ConfirmationRequest, GitRemoteStatus } from '@/shared/types';
 import NewBranchModal from '@/modules/git-panel/modals/NewBranchModal';
+import { useIsMember } from '@/modules/auth';
 
 type GitPanelHeaderProps = {
   isMobile: boolean;
@@ -118,6 +119,9 @@ export default function GitPanelHeader({
       onConfirm: onPublish,
     });
   };
+
+  // Reverting a commit is refused to members.
+  const isMember = useIsMember();
 
   const requestRevertLocalCommitConfirmation = () => {
     onRequestConfirmation({
@@ -283,16 +287,18 @@ export default function GitPanelHeader({
             </>
           )}
 
-          <button
-            onClick={requestRevertLocalCommitConfirmation}
-            disabled={isRevertingLocalCommit}
-            className={`rounded-lg transition-colors hover:bg-accent disabled:opacity-50 ${isMobile ? 'p-1' : 'p-1.5'}`}
-            title={t('git:header.revertTitle')}
-          >
-            <RotateCcw
-              className={`text-muted-foreground ${isRevertingLocalCommit ? 'animate-pulse' : ''} ${isMobile ? 'h-3 w-3' : 'h-4 w-4'}`}
-            />
-          </button>
+          {!isMember && (
+            <button
+              onClick={requestRevertLocalCommitConfirmation}
+              disabled={isRevertingLocalCommit}
+              className={`rounded-lg transition-colors hover:bg-accent disabled:opacity-50 ${isMobile ? 'p-1' : 'p-1.5'}`}
+              title={t('git:header.revertTitle')}
+            >
+              <RotateCcw
+                className={`text-muted-foreground ${isRevertingLocalCommit ? 'animate-pulse' : ''} ${isMobile ? 'h-3 w-3' : 'h-4 w-4'}`}
+              />
+            </button>
+          )}
 
           <button
             onClick={onRefresh}

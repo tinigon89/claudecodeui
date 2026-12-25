@@ -17,6 +17,7 @@ import { cn } from '@/shared/utils';
 import { useTaskMaster } from '@/modules/task-master/context/TaskMasterContext';
 import TaskDetailModal from '@/modules/task-master/modals/TaskDetailModal';
 import TaskMasterSetupModal from '@/modules/task-master/modals/TaskMasterSetupModal';
+import { useIsMember } from '@/modules/auth';
 
 type NextTaskBannerProps = {
   onShowAllTasks?: (() => void) | null;
@@ -64,6 +65,8 @@ export default function NextTaskBanner({ onShowAllTasks = null, onStartTask = nu
 
   const [showTaskDetail, setShowTaskDetail] = useState(false);
   const [showSetupModal, setShowSetupModal] = useState(false);
+  // Setup runs in a terminal, which members do not have.
+  const isMember = useIsMember();
   const [showSetupDetails, setShowSetupDetails] = useState(false);
 
   if (!currentProject || isLoadingTasks) {
@@ -90,13 +93,15 @@ export default function NextTaskBanner({ onShowAllTasks = null, onStartTask = nu
               <p className="text-sm font-medium text-gray-900 dark:text-white">{t('tasks:notConfigured.title')}</p>
             </div>
 
-            <button
-              onClick={() => setShowSetupModal(true)}
-              className="flex items-center gap-1 rounded bg-blue-600 px-2 py-1 text-xs text-white transition-colors hover:bg-blue-700"
-            >
-              <Terminal className="h-3 w-3" />
-              {t('tasks:banner.initialize')}
-            </button>
+            {!isMember && (
+              <button
+                onClick={() => setShowSetupModal(true)}
+                className="flex items-center gap-1 rounded bg-blue-600 px-2 py-1 text-xs text-white transition-colors hover:bg-blue-700"
+              >
+                <Terminal className="h-3 w-3" />
+                {t('tasks:banner.initialize')}
+              </button>
+            )}
           </div>
 
           <button
