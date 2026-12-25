@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { AssistantProvider } from '@/modules/assistant';
 import { PaletteOpsProvider } from '@/modules/command-palette';
@@ -29,6 +29,7 @@ export default function ProjectWorkspaceRoute() {
 function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
   const { sessionId } = useParams<{ sessionId?: string }>();
+  const isAssistantOpen = useLocation().pathname === '/assistant';
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
   const { isSessionProcessing } = useSessionProtectionActions();
@@ -43,7 +44,7 @@ function ProjectWorkspaceRouteContent() {
       isMobile={isMobile}
       isSessionProcessing={isSessionProcessing}
     >
-      <AssistantProvider viewingSessionId={sessionId ?? null}>
+      <AssistantProvider openSessionId={sessionId ?? null} isPageOpen={isAssistantOpen}>
         <ProjectWorkspaceShell
           isMobile={isMobile}
           ws={ws}

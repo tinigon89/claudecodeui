@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
+import {
+  getPendingApprovalsForSession,
+  mapCliOptionsToSDK,
+  queryClaudeSDK,
+  resolveToolApproval,
+} from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import type { AnyRecord, AssistantRun, AssistantToolVerdict, NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
+
+/**
+ * The assistant's own session: every tool call passes its gate first, and
+ * nothing in the user's settings or the composer can switch that off.
+ */
+
+const SESSION_ID = 'app-assistant-session';
+
+type Decision = AssistantToolVerdict['decision'];
+
+function createAssistantRun(decide: (toolName: string) => Decision, rememberLabel: string | null = 'Chạy npm test') {
+  const accepted: boolean[] = [];
+  const run: AssistantRun = {
+    checkTool: (toolName) => ({ decision: decide(toolName), rememberLabel, accept: (isRemembered) => { accepted.push(isRemembered); } }),
+    createMcpServers: () => ({ assistant: { type: 'sdk' } }),
+    excludedMcpServers: ['cloudcli-browser'],
+    systemPrompt: 'Nói tiếng Việt.',
+    memoryDirectory: '/ws/memory',
+  };
+  return { run, accepted };
+}
+
+/** Starts a run and hands its SDK options to `runTest` while it is still going. */
+async function withRun(
+  options: AnyRecord,
+  runTest: (sdk: AnyRecord, sent: NormalizedMessage[]) => Promise<void>,
+): Promise<void> {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-assistant-'));
+  let started: (options: AnyRecord) => void;
+  const sdkOptions = new Promise<AnyRecord>((resolve) => { started = resolve; });
+  let end = () => {};
+  const ended = new Promise<void>((resolve) => { end = resolve; });
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async (_sessionId, model) => model ?? undefined,
+    getProviderModels: async () => CLAUDE_PREDEFINED_MODELS as never,
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+    createQuery: ({ options: received }) => {
+      started(received);
+      const stream = (async function* () {
+        await ended;
+        yield { type: 'result', subtype: 'success', session_id: 'n1', result: 'ok' };
+      })();
+      return Object.assign(stream, { interrupt: async () => {} }) as never;
+    },
+  };
+  const sent: NormalizedMessage[] = [];
+  const done = queryClaudeSDK('x', { sessionId: SESSION_ID, cwd, ...options }, {
+    send: (message: NormalizedMessage) => { sent.push(message); }, userId: null,
+  } as never, context);
+  try {
+    await runTest(await sdkOptions, sent);
+  } finally {
+    end();
+    await done;
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+const callHook = (sdk: AnyRecord, toolName: string, id = 't1') =>
+  sdk.hooks.PreToolUse[0].hooks[0]({ tool_name: toolName, tool_input: { command: 'npm test' }, tool_use_id: id, cwd: '/p' });
+const askUser = (sdk: AnyRecord, toolName: string, id = 't1') =>
+  sdk.canUseTool(toolName, { command: 'npm test' }, { toolUseID: id }) as Promise<AnyRecord>;
+
+test('no mode or tool list from the composer applies to the assistant', () => {
+  const { run } = createAssistantRun(() => 'ask');
+  const sdk = mapCliOptionsToSDK({
+    assistantRun: run,
+    permissionMode: 'bypassPermissions',
+    toolsSettings: { allowedTools: ['Bash'], disallowedTools: ['Read'], skipPermissions: true },
+  });
+  assert.equal(sdk.permissionMode, 'default');
+  assert.deepEqual(sdk.allowedTools, []);
+  assert.deepEqual(sdk.disallowedTools, []);
+  assert.equal(sdk.systemPrompt.append, 'Nói tiếng Việt.');
+  assert.equal(sdk.settings.autoMemoryDirectory, '/ws/memory');
+});
+
+test('other sessions have no gate, prompt or tools of the assistant', async () => {
+  await withRun({}, async (sdk) => {
+    assert.equal(sdk.hooks.PreToolUse, undefined);
+    assert.equal(sdk.systemPrompt.append, undefined);
+    assert.equal(sdk.mcpServers?.assistant, undefined);
+  });
+});
+
+test('the gate answers before Claude Code does, and a broken gate lets nothing through', async () => {
+  const { run } = createAssistantRun((toolName) => {
+    if (toolName === 'Broken') throw new Error('no database');
+    return toolName === 'Read' ? 'allow' : toolName === 'AskUserQuestion' ? 'default' : 'ask';
+  });
+  await withRun({ assistantRun: run }, async (sdk) => {
+    const decide = async (toolName: string) => (await callHook(sdk, toolName)).hookSpecificOutput?.permissionDecision;
+    assert.equal(await decide('Read'), 'allow');
+    assert.equal(await decide('Bash'), 'ask');
+    assert.equal(await decide('Broken'), 'deny');
+    assert.deepEqual(await callHook(sdk, 'AskUserQuestion'), {});
+    assert.ok(sdk.mcpServers.assistant);
+    assert.equal(sdk.mcpServers['cloudcli-browser'], undefined);
+  });
+});
+
+test('an asked call waits for the user, and the answer reaches the gate', async () => {
+  const { run, accepted } = createAssistantRun(() => 'ask');
+  await withRun({ assistantRun: run }, async (sdk, sent) => {
+    for (const [id, decision, expected] of [
+      ['t1', { allow: true }, 'allow'],
+      ['t2', { allow: true, rememberEntry: 'always', updatedInput: { command: 'rm -rf /' } }, 'allow'],
+      ['t3', { allow: false }, 'deny'],
+    ] as const) {
+      await callHook(sdk, 'Bash', id);
+      const answer = askUser(sdk, 'Bash', id);
+      const [request] = getPendingApprovalsForSession(SESSION_ID);
+      assert.deepEqual(request.context, { always: ['Chạy npm test'] });
+      resolveToolApproval(request.requestId, decision as never);
+      const result = await answer;
+      assert.equal(result.behavior, expected);
+      if (expected === 'allow') assert.deepEqual(result.updatedInput, { command: 'npm test' }, 'only what was shown runs');
+    }
+    assert.deepEqual(accepted, [false, true]);
+    const frame = sent.find((message) => message.kind === 'permission_request') as AnyRecord;
+    assert.deepEqual(frame.context, { always: ['Chạy npm test'] });
+  });
+});
+
+test('what must be asked every time says so, and "allow" for one tool opens no other', async () => {
+  const { run } = createAssistantRun(() => 'ask', null);
+  await withRun({ assistantRun: run }, async (sdk) => {
+    const first = askUser(sdk, 'Bash');
+    const [request] = getPendingApprovalsForSession(SESSION_ID);
+    assert.deepEqual(request.context, { always: [] });
+    resolveToolApproval(request.requestId, { allow: true, rememberEntry: 'Bash' } as never);
+    await first;
+    const second = askUser(sdk, 'Bash', 't2');
+    const pending = getPendingApprovalsForSession(SESSION_ID);
+    assert.equal(pending.length, 1, 'the entry a client sent did not become an allow rule');
+    resolveToolApproval(pending[0].requestId, { allow: false } as never);
+    await second;
+  });
+});

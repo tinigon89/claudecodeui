@@ -53,7 +53,12 @@ function parseCommand(raw: string): AssistantCommand | null {
     case 'forget-device':
       return isId(data.deviceId) ? { type: 'forget-device', deviceId: data.deviceId } : null;
     case 'read-summary':
-      return { type: 'read-summary' };
+    case 'open-chat':
+    case 'new-chat':
+    case 'speak-next-reply':
+      return { type: data.type };
+    case 'forget-remembered':
+      return isId(data.id) ? { type: 'forget-remembered', id: data.id } : null;
     case 'set-voice':
     case 'preview-voice':
       return isVoiceId(data.voice) ? { type: data.type, voice: data.voice } : null;

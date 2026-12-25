@@ -52,6 +52,14 @@ type AssistantContextType = {
   readSummary: () => void;
   setVoice: (voice: string) => void;
   previewVoice: (voice: string) => void;
+  /** Starts the conversation when there is none yet; it arrives with the next state. */
+  openChat: () => void;
+  /** Leaves the current conversation, which stays in its project, for an empty one. */
+  startNewChat: () => void;
+  /** Has the next answer read out on this tab, because the user asked aloud. */
+  speakNextReply: () => void;
+  /** Takes back a "do not ask again". */
+  forgetRemembered: (id: string) => void;
 };
 
 const AssistantContext = createContext<AssistantContextType | null>(null);
@@ -69,7 +77,12 @@ export function useAssistant(): AssistantContextType {
  * Rendered by ProjectWorkspaceRoute around the whole workspace, so reports are read
  * aloud on every page. Owns this tab's one connection to the assistant.
  */
-export function AssistantProvider({ viewingSessionId, children }: { viewingSessionId: string | null; children: ReactNode }) {
+export function AssistantProvider({ openSessionId, isPageOpen, children }: {
+  openSessionId: string | null;
+  /** The assistant's own page is open, and with it the conversation. */
+  isPageOpen: boolean;
+  children: ReactNode;
+}) {
   const { isLoading: isAuthLoading, token, user } = useAuth();
   const isSignedIn = IS_PLATFORM || (!isAuthLoading && Boolean(user));
   // The assistant reports on the owner's whole machine; the server refuses it to members.
@@ -86,6 +99,7 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
   // A session left open in front is not being looked at, so its result must still be reported.
   const [attentive, setAttentive] = useState(true);
   const deviceId = getAssistantDeviceId();
+  const viewingSessionId = isPageOpen ? state?.chat?.sessionId ?? null : openSessionId;
 
   const send = useCallback((message: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -293,6 +307,10 @@ export function AssistantProvider({ viewingSessionId, children }: { viewingSessi
     readSummary: () => send({ type: 'read-summary' }),
     setVoice: (voice) => send({ type: 'set-voice', voice }),
     previewVoice: (voice) => send({ type: 'preview-voice', voice }),
+    openChat: () => send({ type: 'open-chat' }),
+    startNewChat: () => send({ type: 'new-chat' }),
+    speakNextReply: () => send({ type: 'speak-next-reply' }),
+    forgetRemembered: (id) => send({ type: 'forget-remembered', id }),
   }), [audioReady, connected, deviceId, send, speechProblem, state, unlock]);
 
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;

@@ -52,7 +52,9 @@ const PatternList = ({ patterns }: { patterns: string[] }) => (
  * A request whose context lists `always` patterns comes from a provider that
  * remembers approvals itself (OpenCode): "Always allow" answers just that
  * request with the provider's own always, and the patterns it covers are shown
- * beside it. Claude's requests instead build an allow rule here and save it in
+ * beside it. The assistant's requests work the same way, except that `always` is
+ * empty for what must be asked every time, and their input is shown at once,
+ * because it is what the user approves. Claude's other requests instead build an allow rule here and save it in
  * the Claude settings.
  */
 export default function PermissionRequestsBanner({
@@ -88,7 +90,9 @@ export default function PermissionRequestsBanner({
 
         const rawInput = formatToolInputForDisplay(request.input);
         const alwaysPatterns = readContextPatterns(request.context, 'always');
-        const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
+        const patterns = readContextPatterns(request.context, 'patterns');
+        const requestedPatterns = patterns ?? [];
+        const isAssistantRequest = alwaysPatterns !== null && patterns === null;
         const permissionEntry = alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
         const settings = getClaudeSettings();
         const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
@@ -136,7 +140,7 @@ export default function PermissionRequestsBanner({
             </ConfirmationTitle>
 
             {rawInput && (
-              <details className="mt-2">
+              <details className="mt-2" open={isAssistantRequest}>
                 <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
                   View tool input
                 </summary>
@@ -153,7 +157,7 @@ export default function PermissionRequestsBanner({
               >
                 Deny
               </ConfirmationAction>
-              {alwaysPatterns ? (
+              {isAssistantRequest && alwaysPatterns?.length === 0 ? null : alwaysPatterns ? (
                 <ConfirmationAction
                   variant="outline"
                   onClick={() => handlePermissionDecision(request.requestId, { allow: true, rememberEntry: 'always' })}

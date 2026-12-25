@@ -13,6 +13,7 @@ import { readDraftText, writeDraftText } from '@/shared/chatDrafts';
 import type {
   ChatMessage,
   LLMProvider,
+  PermissionMode,
   Project,
   ProjectSession,
   QuoteReference,
@@ -59,11 +60,15 @@ type ChatInterfaceProps = {
   newSessionTrigger?: number;
   onTaskClick?: (...args: unknown[]) => void;
   onShowAllTasks?: (() => void) | null;
+  /** The mode the server runs this session in whatever is asked, so the composer offers no other. */
+  fixedPermissionMode?: PermissionMode;
+  /** Called when the user dictates a message instead of typing it. */
+  onVoiceInput?: () => void;
 };
 
 /**
  * Used by the project-workspace module (via the chat barrel) to render a
- * project session's chat tab; it owns the session, provider, realtime and
+ * project session's chat tab and the assistant's conversation; it owns the session, provider, realtime and
  * composer state that ChatMessagesPane and ChatComposer render.
  */
 function ChatInterface({
@@ -85,6 +90,8 @@ function ChatInterface({
   externalMessageUpdate,
   newSessionTrigger,
   onShowAllTasks,
+  fixedPermissionMode,
+  onVoiceInput,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
@@ -200,6 +207,7 @@ function ChatInterface({
     selectedProject,
     newSessionTrigger,
     currentSessionId,
+    fixedPermissionMode,
   });
 
   // Brand-new conversation: the composer allocated a stable session id via
@@ -351,6 +359,11 @@ function ChatInterface({
     supportsSideQuestions,
     routeSessionId,
   });
+
+  const handleDictation = useCallback((text: string, send?: boolean) => {
+    onVoiceInput?.();
+    handleVoiceTranscript(text, send);
+  }, [handleVoiceTranscript, onVoiceInput]);
 
   // On WebSocket reconnect, request a bounded persisted-tail sync (deferred
   // while Chat is hidden), then re-subscribe — the
@@ -770,7 +783,7 @@ function ChatInterface({
           renderInputWithMentions={renderInputWithMentions}
           textareaRef={textareaRef}
           input={input}
-          onVoiceTranscript={handleVoiceTranscript}
+          onVoiceTranscript={handleDictation}
           onInputChange={handleInputChange}
           onTextareaClick={handleTextareaClick}
           onTextareaKeyDown={handleKeyDown}

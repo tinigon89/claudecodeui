@@ -53,6 +53,8 @@ import {
 import type {
   PendingApprovalOrigin,
   AnyRecord,
+  AssistantRun,
+  AssistantToolVerdict,
   BackgroundTaskSummary,
   CliVersionProbe,
   ProviderModelsDefinition,
@@ -510,6 +512,17 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
         blockWritesOutsideWorkingDirectories: true,
       },
     };
+  }
+
+  // The assistant's own session: its gate decides what is asked, so no mode or
+  // tool list of the composer applies. It keeps its notes in its own folder.
+  const assistantRun = options.assistantRun as AssistantRun | undefined;
+  if (assistantRun) {
+    sdkOptions.permissionMode = 'default';
+    sdkOptions.allowedTools = [];
+    sdkOptions.disallowedTools = [];
+    sdkOptions.systemPrompt = { ...sdkOptions.systemPrompt, append: assistantRun.systemPrompt };
+    sdkOptions.settings = { ...(sdkOptions.settings || {}), autoMemoryDirectory: assistantRun.memoryDirectory };
   }
 
   return sdkOptions;
@@ -1342,6 +1355,10 @@ async function queryClaudeSDK(
   // Marks this process's `permission_request` frames as ones a project member
   // may receive and answer; the websocket gateway withholds unmarked ones.
   const memberPromptMark = options.memberRestricted ? { memberRestricted: true } : {};
+  // Set only for the assistant's own session, by the provider runtime service.
+  const assistantRun = options.assistantRun as AssistantRun | undefined;
+  /** What the hook said about calls now waiting for the user, by tool use id. */
+  const assistantVerdicts = new Map<string, AssistantToolVerdict>();
   // Process-map key: the app session id when the caller supplied one, else
   // the provider-native id once captured (legacy/direct API callers).
   const sessionKey = () => sessionId || capturedSessionId || null;
@@ -1586,6 +1603,7 @@ async function queryClaudeSDK(
       // path then stops this held (admin-launched) process's background tasks
       // (`addSession` interrupts the process it supersedes).
       && Boolean(turnOptions.memberRestricted) === Boolean(options.memberRestricted)
+      && Boolean(turnOptions.assistantRun) === Boolean(options.assistantRun)
       && Boolean(turnOptions.unattended) === Boolean(options.unattended)
       && context.resolveProviderSessionId(sessionId) === capturedSessionId
       && queryInstance.setModel
@@ -1678,6 +1696,12 @@ async function queryClaudeSDK(
     if (mcpServers) {
       sdkOptions.mcpServers = mcpServers;
     }
+    if (assistantRun) {
+      sdkOptions.mcpServers = { ...(mcpServers ?? {}), ...assistantRun.createMcpServers() };
+      for (const name of assistantRun.excludedMcpServers) {
+        delete sdkOptions.mcpServers[name];
+      }
+    }
 
     // Makes the CLI echo each message it reads from stdin, at the moment it
     // reads it. For a steered message that echo is the only word on when — and
@@ -1710,6 +1734,31 @@ async function queryClaudeSDK(
         }]
       }]
     };
+
+    // Runs before every allow rule of the user's own settings, and for
+    // subagents too. `ask` sends the call on to `canUseTool` below.
+    if (assistantRun) {
+      sdkOptions.hooks.PreToolUse = [{
+        matcher: '',
+        hooks: [async (input: AnyRecord) => {
+          let verdict: AssistantToolVerdict;
+          try {
+            verdict = assistantRun.checkTool(input.tool_name, input.tool_input, input.cwd);
+          } catch (error) {
+            // A hook that throws is skipped, which would leave the call to the allow rules.
+            console.error('[Claude SDK] The assistant gate failed:', error);
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The approval gate failed.' } };
+          }
+          if (verdict.decision === 'default') {
+            return {};
+          }
+          if (verdict.decision === 'ask' && input.tool_use_id) {
+            assistantVerdicts.set(input.tool_use_id, verdict);
+          }
+          return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: verdict.decision } };
+        }],
+      }];
+    }
 
     // An MCP server asking the person for input mid-call ("elicitation"). The
     // CLI declares form and URL elicitation support to every server, and without
@@ -1777,10 +1826,20 @@ async function queryClaudeSDK(
     // auto-approves them and the model acts on a generated answer. Move these
     // tools to a PreToolUse hook (runs before the mode check) if we need them
     // to work in those modes.
-    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {
+    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal; toolUseID?: string }) => {
       const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName);
+      // The hook judged this call knowing the folder it runs in; asked again
+      // only for a call that came without one.
+      const verdict = assistantRun && !requiresInteraction
+        ? assistantVerdicts.get(context?.toolUseID ?? '') ?? assistantRun.checkTool(toolName, input, options.cwd)
+        : null;
+      assistantVerdicts.delete(context?.toolUseID ?? '');
 
-      if (!requiresInteraction) {
+      if (verdict) {
+        if (verdict.decision === 'allow') {
+          return { behavior: 'allow', updatedInput: input };
+        }
+      } else if (!requiresInteraction) {
         if (sdkOptions.permissionMode === 'bypassPermissions') {
           return { behavior: 'allow', updatedInput: input };
         }
@@ -1801,7 +1860,10 @@ async function queryClaudeSDK(
       }
 
       const requestId = createRequestId();
-      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude', ...memberPromptMark }));
+      // Shaped like OpenCode's requests, which also remember on the server:
+      // `always` names what "Always allow" would cover, empty when nothing may be.
+      const promptContext = verdict ? { always: verdict.rememberLabel ? [verdict.rememberLabel] : [] } : undefined;
+      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, ...(promptContext ? { context: promptContext } : {}), sessionId: capturedSessionId || sessionId || null, provider: 'claude', ...memberPromptMark }));
       emitNotification(notificationEvent({
         provider: 'claude',
         sessionId: sessionId || capturedSessionId || null,
@@ -1814,7 +1876,7 @@ async function queryClaudeSDK(
       }));
 
       const decision = await waitForToolApproval(requestId, {
-        timeoutMs: requiresInteraction ? 0 : undefined,
+        timeoutMs: requiresInteraction || assistantRun ? 0 : undefined,
         signal: context?.signal,
         metadata: {
           // Keyed by the app session id so `chat.subscribe` can look pending
@@ -1823,6 +1885,7 @@ async function queryClaudeSDK(
           _memberRestricted: Boolean(options.memberRestricted),
           _toolName: toolName,
           _input: input,
+          _context: promptContext,
           _receivedAt: new Date(),
         },
         onCancel: (reason: string) => {
@@ -1843,6 +1906,12 @@ async function queryClaudeSDK(
       // replays the `permission_request` with nothing to retract it and the
       // already-answered prompt resurrects.
       ws.send(createNormalizedMessage({ kind: 'permission_resolved', requestId, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+
+      if (decision.allow && verdict) {
+        // What was approved is what was shown, so an edited input is not taken.
+        verdict.accept(Boolean(decision.rememberEntry));
+        return { behavior: 'allow', updatedInput: input };
+      }
 
       if (decision.allow) {
         if (decision.rememberEntry && typeof decision.rememberEntry === 'string') {
@@ -1871,6 +1940,10 @@ async function queryClaudeSDK(
         options: sdkOptions
       });
     } catch (hookError) {
+      // Without its hook the user's own allow rules would let the assistant act unasked.
+      if (assistantRun) {
+        throw hookError;
+      }
       // Older/newer SDK versions may not accept hook shapes yet.
       // Keep notification behavior operational via runtime events even if hook registration fails.
       console.warn('Failed to initialize Claude query with hooks, retrying without hooks:', (hookError as Error)?.message || hookError);

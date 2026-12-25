@@ -7,6 +7,7 @@ import type { IProvider } from '@/shared/interfaces.js';
 import type {
   PendingApprovalOrigin,
   AnyRecord,
+  AssistantRun,
   LLMProvider,
   ProviderPermissionDecision,
   ProviderRunFunction,
@@ -76,6 +77,21 @@ export function createProviderRuntimeService(
     },
   });
 
+  let findAssistantRun: ((options: AnyRecord) => AssistantRun | null) | null = null;
+
+  /**
+   * Adds the assistant's gate to a run of its own session. The options come
+   * partly from the client, so whatever they hold under that name is dropped.
+   */
+  const withAssistantRun = (options: AnyRecord): AnyRecord => {
+    const assistantRun = findAssistantRun?.(options) ?? null;
+    if (!assistantRun && !('assistantRun' in options)) {
+      return options;
+    }
+    const { assistantRun: _fromClient, ...ownOptions } = options;
+    return assistantRun ? { ...ownOptions, assistantRun } : ownOptions;
+  };
+
   const run = async (
     providerName: LLMProvider,
     command: string,
@@ -90,7 +106,7 @@ export function createProviderRuntimeService(
     // the computer is kept awake for exactly that long.
     const releaseKeepAwake = dependencies.holdKeepAwake();
     try {
-      return await provider.runtime.run(command, options, writer, createRuntimeContext(provider));
+      return await provider.runtime.run(command, withAssistantRun(options), writer, createRuntimeContext(provider));
     } finally {
       releaseKeepAwake();
     }
@@ -98,6 +114,14 @@ export function createProviderRuntimeService(
 
   return {
     run,
+
+    /**
+     * Used by the assistant module to have every run of its session, wherever
+     * it is started from, go through its gate. `find` throws to refuse a run.
+     */
+    setAssistantRunFinder(find: (options: AnyRecord) => AssistantRun | null): void {
+      findAssistantRun = find;
+    },
 
     hasRuntime(providerName: string): boolean {
       try {

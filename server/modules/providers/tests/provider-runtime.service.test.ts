@@ -183,3 +183,19 @@ test('holds the computer awake for exactly as long as each run is in progress', 
   await assert.rejects(service.run('claude', 'throws', {}, writer), /spawn failed/);
   assert.deepEqual(events.slice(3), ['hold 2', 'run fails', 'release 2', 'hold 3', 'run throws', 'release 3']);
 });
+
+test('the assistant\'s gate is added to its own runs only, and never taken from the caller', async () => {
+  const seen: unknown[] = [];
+  const service = createService([createProvider('claude', createRuntime({ async run(_command, options) { seen.push(options.assistantRun); } }))]);
+  const writer = { send() {} } as never;
+  const gate = { systemPrompt: 'x' } as never;
+  await service.run('claude', 'x', { sessionId: 'own', assistantRun: { forged: true } }, writer);
+  service.setAssistantRunFinder((options) => (options.sessionId === 'own' ? gate : null));
+  await service.run('claude', 'x', { sessionId: 'own', assistantRun: { forged: true } }, writer);
+  await service.run('claude', 'x', { sessionId: 's1', assistantRun: { forged: true } }, writer);
+  assert.deepEqual(seen, [undefined, gate, undefined]);
+
+  service.setAssistantRunFinder(() => { throw new Error('not yours'); });
+  await assert.rejects(service.run('claude', 'x', { sessionId: 'own' }, writer), /not yours/);
+  assert.equal(seen.length, 3);
+});

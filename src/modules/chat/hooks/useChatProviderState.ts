@@ -111,6 +111,8 @@ type UseChatProviderStateArgs = {
    * selects it, and cleared on New Session or navigating away.
    */
   currentSessionId?: string | null;
+  /** The one mode this session can run in, whatever the provider offers. */
+  fixedPermissionMode?: PermissionMode;
 };
 
 type ProviderModelsApiResponse = {
@@ -182,6 +184,7 @@ export function useChatProviderState({
   selectedProject,
   newSessionTrigger,
   currentSessionId = null,
+  fixedPermissionMode,
 }: UseChatProviderStateArgs) {
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
@@ -331,12 +334,15 @@ export function useChatProviderState({
     if (isMember) {
       return MEMBER_PERMISSION_MODES;
     }
+    if (fixedPermissionMode) {
+      return [fixedPermissionMode];
+    }
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
     if (capabilityModes && capabilityModes.length > 0) {
       return capabilityModes as PermissionMode[];
     }
     return FALLBACK_PERMISSION_MODES[targetProvider] ?? ['default'];
-  }, [isMember, providerCapabilities]);
+  }, [fixedPermissionMode, isMember, providerCapabilities]);
 
   const getDefaultPermissionModeForProvider = useCallback((targetProvider: LLMProvider): PermissionMode => {
     const modes = getPermissionModesForProvider(targetProvider);
@@ -740,8 +746,9 @@ export function useChatProviderState({
   ]);
 
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
-    // A member's mode is fixed, and saving one is refused.
-    if (isMember) {
+    // A member's mode is fixed, and saving one is refused. The assistant's is
+    // fixed too, and must not become the mode other sessions start with.
+    if (isMember || fixedPermissionMode) {
       return;
     }
     // A new chat that already has its id but no selected session yet records
@@ -819,7 +826,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [clearProjectSelectionField, isComposerTarget, isMember, provider, trackSessionSave]);
+  }, [clearProjectSelectionField, fixedPermissionMode, isComposerTarget, isMember, provider, trackSessionSave]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);

@@ -24,7 +24,24 @@ function createWorld(t: TestContext) {
   let storeFails = false;
   const unseen = () => rows.filter((row) => !row.seen).map(({ seen: _seen, ...row }) => row);
 
+  /** The user's own conversation is session `own`; `handed` was given out by the assistant. */
+  const chatCalls: string[] = [];
+  const CHAT = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'ws' };
+
   const service = createAssistantService({
+    chat: {
+      current: () => (chatCalls.includes('open') ? CHAT : null),
+      open: () => { chatCalls.push('open'); },
+      startNew: () => { chatCalls.push('new'); },
+      isOwn: (sessionId) => sessionId === 'own',
+      reportsOn: (sessionId) => sessionId === 'handed',
+      listenForReply: (id) => { chatCalls.push(`listen ${id}`); },
+      stopListening: (id) => { chatCalls.push(`stop ${id}`); },
+    },
+    gate: {
+      listRemembered: () => (chatCalls.includes('forget r1') ? [] : [{ id: 'r1', label: 'Chạy npm test', createdAt: 1 }]),
+      forget: (id) => { chatCalls.push(`forget ${id}`); },
+    },
     snapshot: () => ({
       running: [...running],
       waiting: [...pending].flatMap(([sessionId, requests]) => requests.map((request) => ({ sessionId, ...request }))),
@@ -84,7 +101,7 @@ function createWorld(t: TestContext) {
   const flushPromises = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
   return {
-    service, pending, running, resolved, viewed, forgotten, frames, connect, voices, flushPromises,
+    service, chatCalls, pending, running, resolved, viewed, forgotten, frames, connect, voices, flushPromises,
     failStore: (fails: boolean) => { storeFails = fails; },
     setSpeakers: (ids: string[]) => { speakers = ids; },
     tick: (ms: number) => { t.mock.timers.tick(ms); },
@@ -398,4 +415,47 @@ test('the voice list appears when the voice server is up, and goes when it is no
   world.voices.listed = [];
   await world.service.refreshVoices();
   assert.deepEqual(world.state().voices, []);
+});
+
+test('the conversation with the assistant opens on request and is part of the state', (t) => {
+  const { service, connect, state, chatCalls } = createWorld(t);
+  connect('c1');
+  assert.equal(state().chat, null);
+  service.receive('c1', { type: 'open-chat' });
+  assert.equal(state().chat?.sessionId, 'own');
+  service.receive('c1', { type: 'new-chat' });
+  service.receive('c1', { type: 'speak-next-reply' });
+  service.disconnect('c1');
+  assert.deepEqual(chatCalls, ['open', 'new', 'listen c1', 'stop c1']);
+});
+
+test('what was remembered is listed and can be forgotten', (t) => {
+  const { service, connect, state } = createWorld(t);
+  connect('c1');
+  assert.deepEqual(state().remembered.map((entry) => entry.label), ['Chạy npm test']);
+  service.receive('c1', { type: 'forget-remembered', id: 'r1' });
+  assert.deepEqual(state().remembered, []);
+});
+
+test('the assistant itself is neither running nor finished on the board, but its requests wait there', (t) => {
+  const { service, connect, running, pending, board } = createWorld(t);
+  connect('c1');
+  running.push({ sessionId: 'own', startedAt: 1, background: false }, { sessionId: 's1', startedAt: 1, background: false });
+  service.handleMonitorChange();
+  assert.deepEqual(board().running.map((item) => item.sessionId), ['s1']);
+  service.handleFinished({ sessionId: 'own', outcome: 'completed' });
+  assert.deepEqual(board().finished, []);
+  pending.set('own', [bash('r1')]);
+  service.handleMonitorChange();
+  assert.deepEqual(board().waiting.map((item) => item.sessionId), ['own']);
+});
+
+test('work the assistant handed out goes on the board, and the assistant reports it instead of the announcer', async (t) => {
+  const { service, connect, summarize, board, tick, spoken } = createWorld(t);
+  connect('c1');
+  service.handleFinished({ sessionId: 'handed', outcome: 'completed' });
+  await summarize('handed', { summary: 'Đã sửa.', needsAttention: false });
+  tick(10_000);
+  assert.deepEqual(board().finished.map((item) => item.summary), ['Đã sửa.']);
+  assert.deepEqual(spoken(), []);
 });

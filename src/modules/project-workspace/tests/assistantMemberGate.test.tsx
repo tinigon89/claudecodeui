@@ -21,6 +21,7 @@ vi.mock('@/modules/assistant', () => ({
   AssistantSpeechNotice: () => null,
 }));
 vi.mock('@/modules/sidebar', () => ({ Sidebar: () => <div>project list</div> }));
+vi.mock('@/modules/project-workspace/AssistantChatPanel', () => ({ default: () => null }));
 vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({ default: () => <div>workspace main</div> }));
 vi.mock('@/shared/context/UiPreferencesContext', () => ({ useUiPreferences: () => ({ sidebarVisible: true }) }));
 vi.mock('@/modules/project-workspace/context/ProjectsStateContext', () => ({

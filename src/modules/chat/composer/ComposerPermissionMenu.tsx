@@ -101,8 +101,8 @@ function ComposerPermissionMenu({
 }: ComposerPermissionMenuProps) {
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
-  // A member's mode is fixed: the button only names it.
-  const isMember = useIsMember();
+  // With one mode only, as for a member and the assistant, the button just names it.
+  const isFixed = useIsMember() || permissionModes.length === 1;
   const close = useCallback(() => setIsOpen(false), []);
   const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close, 22 * 16);
   const modeLabel = (mode: PermissionMode) =>
@@ -136,7 +136,7 @@ function ComposerPermissionMenu({
       <button
         ref={triggerRef}
         type="button"
-        disabled={isMember}
+        disabled={isFixed}
         onClick={() => {
           updateAnchor();
           setIsOpen((current) => !current);
@@ -151,7 +151,7 @@ function ComposerPermissionMenu({
           heading,
           defaultValue: '{{mode}}: {{heading}}',
         })}
-        title={isMember ? activeModeLabel : t('input.clickToChangeMode')}
+        title={isFixed ? activeModeLabel : t('input.clickToChangeMode')}
       >
         <ActiveIcon className="h-4 w-4 shrink-0" />
         {/* Named, not just drawn: the mode decides what the next message may change. */}

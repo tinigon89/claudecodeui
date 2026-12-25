@@ -18,6 +18,10 @@ const actions = {
   readSummary: vi.fn(),
   setVoice: vi.fn(),
   previewVoice: vi.fn(),
+  openChat: vi.fn(),
+  startNewChat: vi.fn(),
+  speakNextReply: vi.fn(),
+  forgetRemembered: vi.fn(),
 };
 let assistant: Record<string, unknown>;
 vi.mock('@/modules/assistant/context/AssistantProvider', () => ({ useAssistant: () => assistant }));
@@ -47,10 +51,16 @@ const DEVICES = [
   { deviceId: 'd2', name: 'Điện thoại', selected: false, connected: false, audioReady: false },
 ];
 
+const CHAT = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'my-agents' };
+/** Stands for the chat; its button is the microphone. */
+const renderChat = (chat: { sessionId: string }, onVoiceInput: () => void) => (
+  <button type="button" onClick={onVoiceInput}>{`chat ${chat.sessionId}`}</button>
+);
+
 const show = (state: Partial<AssistantState> = {}, rest: Record<string, unknown> = {}) => {
   assistant = {
     ...actions,
-    state: { board: EMPTY, devices: DEVICES, voiceEnabled: true, voices: VOICES, voice: null, ...state },
+    state: { board: EMPTY, devices: DEVICES, voiceEnabled: true, voices: VOICES, voice: null, chat: CHAT, remembered: [], ...state },
     connected: true,
     deviceId: 'd1',
     audioReady: true,
@@ -59,7 +69,7 @@ const show = (state: Partial<AssistantState> = {}, rest: Record<string, unknown>
   };
   const onOpenSession = vi.fn();
   const onMenuClick = vi.fn();
-  const view = render(<AssistantPage isMobile={false} onMenuClick={onMenuClick} onOpenSession={onOpenSession} />);
+  const view = render(<AssistantPage isMobile={false} onMenuClick={onMenuClick} onOpenSession={onOpenSession} renderChat={renderChat} />);
   return { onOpenSession, onMenuClick, view };
 };
 const board1 = (item: typeof APPROVAL): AssistantBoard => ({ ...EMPTY, waiting: [item] });
@@ -123,7 +133,7 @@ test('a request that just appeared or moved up cannot be decided by a press mean
 
   // The first one was answered, so the second takes its place under the finger.
   assistant = { ...assistant, state: { ...(assistant.state as AssistantState), board: board([second]) } };
-  view.rerender(<AssistantPage isMobile={false} onMenuClick={vi.fn()} onOpenSession={vi.fn()} />);
+  view.rerender(<AssistantPage isMobile={false} onMenuClick={vi.fn()} onOpenSession={vi.fn()} renderChat={renderChat} />);
   assert.ok(isDisabled('Cho phép') && isDisabled('Từ chối'));
   press('Cho phép');
   assert.equal(actions.resolveApproval.mock.calls.length, 0);
@@ -283,7 +293,49 @@ test('the menu button is there on a phone only', () => {
   assert.equal(screen.queryByRole('button', { name: 'Mở menu' }), null);
   view.unmount();
   const onMenuClick = vi.fn();
-  render(<AssistantPage isMobile onMenuClick={onMenuClick} onOpenSession={vi.fn()} />);
+  render(<AssistantPage isMobile onMenuClick={onMenuClick} onOpenSession={vi.fn()} renderChat={renderChat} />);
   press('Mở menu');
   assert.equal(onMenuClick.mock.calls.length, 1);
+});
+
+test('the conversation is on the page, and is asked for when there is none yet', () => {
+  const { view } = show();
+  assert.ok(isShown('chat own'));
+  assert.equal(actions.openChat.mock.calls.length, 0);
+  view.unmount();
+
+  const { view: empty } = show({ chat: null });
+  assert.ok(isShown('Đang mở cuộc trò chuyện…'));
+  assert.equal(actions.openChat.mock.calls.length, 1);
+  empty.unmount();
+
+  actions.openChat.mockClear();
+  show({ chat: null }, { connected: false });
+  assert.equal(actions.openChat.mock.calls.length, 0);
+});
+
+test('a new conversation, and an answer read aloud after a dictated question', () => {
+  show();
+  press('Cuộc trò chuyện mới');
+  assert.equal(actions.startNewChat.mock.calls.length, 1);
+  press('chat own');
+  assert.equal(actions.speakNextReply.mock.calls.length, 1);
+});
+
+test('the assistant\'s own request is answered in the conversation, not on the board as well', () => {
+  show({ board: board1({ ...APPROVAL, sessionId: 'own' }) });
+  assert.ok(!isShown('npm run build'));
+  assert.ok(isShown('Chưa có gì cần bạn xem.'));
+});
+
+test('a narrow screen switches between the conversation and the board', () => {
+  show({ board: board1(APPROVAL) });
+  press('Bảng việc (1)');
+  assert.equal(screen.getByRole('button', { name: 'Trò chuyện' }).getAttribute('aria-pressed'), 'true');
+});
+
+test('what the assistant no longer asks about can be taken back', () => {
+  show({ remembered: [{ id: 'r1', label: 'Chạy npm test trong H:\\p', createdAt: 1 }] });
+  press('Hỏi lại từ lần sau: Chạy npm test trong H:\\p');
+  assert.deepEqual(actions.forgetRemembered.mock.calls, [['r1']]);
 });

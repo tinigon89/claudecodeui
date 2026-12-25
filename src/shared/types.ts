@@ -2115,7 +2115,16 @@ export type AssistantState = {
   voiceEnabled: boolean;
   voices: AssistantVoice[];
   voice: string | null;
+  /** The conversation with the assistant; null until the user first opens it. */
+  chat: AssistantChat | null;
+  remembered: AssistantRemembered[];
 };
+
+/** Where the user talks to the assistant: an ordinary Claude session in the assistant's own folder. */
+export type AssistantChat = { sessionId: string; projectId: string; projectPath: string; projectName: string };
+
+/** Something the user told the assistant not to ask about again. `label` says what it covers. */
+export type AssistantRemembered = { id: string; label: string; createdAt: number };
 
 /** A server message on `/assistant-ws`. `speak` reaches only the tabs that must say it. */
 export type AssistantFrame =

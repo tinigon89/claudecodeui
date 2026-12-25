@@ -3,7 +3,9 @@ import {
   createAssistantAnnouncer,
   type AnnouncementEvent,
 } from '@/modules/assistant/services/assistant-announcer.service.js';
+import type { createAssistantChat } from '@/modules/assistant/services/assistant-chat.service.js';
 import type { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
+import type { createAssistantGate } from '@/modules/assistant/services/assistant-gate.service.js';
 import type { createAssistantMonitor, MonitorPendingApproval } from '@/modules/assistant/services/assistant-monitor.service.js';
 import type { createAssistantVoice } from '@/modules/assistant/services/assistant-voice.service.js';
 import type { assistantDb } from '@/modules/database/index.js';
@@ -88,6 +90,9 @@ export function createAssistantService(deps: {
   store: Pick<typeof assistantDb, 'recordFinished' | 'setSummary' | 'listUnseen' | 'markSeen'>;
   devices: ReturnType<typeof createAssistantDevices>;
   voice: Pick<ReturnType<typeof createAssistantVoice>, 'listVoices' | 'current' | 'select'>;
+  chat: Pick<ReturnType<typeof createAssistantChat>,
+    'current' | 'open' | 'startNew' | 'isOwn' | 'reportsOn' | 'listenForReply' | 'stopListening'>;
+  gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget'>;
   now(): number;
   announceWindowMs: number;
 }) {
@@ -129,7 +134,8 @@ export function createAssistantService(deps: {
     return {
       waiting,
       running: active.flatMap((entry) => {
-        const session = waitingIds.has(entry.sessionId) ? null : deps.describe(entry.sessionId);
+        // Its own work shows in the conversation, which is on the same page.
+        const session = waitingIds.has(entry.sessionId) || deps.chat.isOwn(entry.sessionId) ? null : deps.describe(entry.sessionId);
         return session ? [{ ...session, startedAt: entry.startedAt, background: entry.background }] : [];
       }),
       finished: ended.filter((item) => item.outcome === 'completed'),
@@ -143,6 +149,8 @@ export function createAssistantService(deps: {
     voiceEnabled: deps.devices.isVoiceEnabled(),
     voices,
     voice: deps.voice.current(),
+    chat: deps.chat.current(),
+    remembered: deps.gate.listRemembered(),
   });
 
   const sendState = () => {
@@ -189,14 +197,16 @@ export function createAssistantService(deps: {
       && deps.store.listUnseen().some((row) => row.sessionId === event.sessionId);
   };
 
+  const speak = (text: string, connectionId?: string): void => {
+    for (const id of connectionId ? [connectionId] : deps.devices.pickSpeakers()) {
+      clients.get(id)?.send({ type: 'speak', text, voice: deps.voice.current() });
+    }
+  };
+
   const announcer = createAssistantAnnouncer({
     windowMs: deps.announceWindowMs,
     isStillNews,
-    speak(text) {
-      for (const connectionId of deps.devices.pickSpeakers()) {
-        clients.get(connectionId)?.send({ type: 'speak', text, voice: deps.voice.current() });
-      }
-    },
+    speak: (text) => speak(text),
   });
 
   /** Asked now and then, because the voice server starts and stops on its own time. */
@@ -218,6 +228,9 @@ export function createAssistantService(deps: {
       deps.store.setSummary({ sessionId: session.sessionId, finishedAt, summary: result.summary, outcome: finalOutcome });
       pushState();
     }
+    if (deps.chat.reportsOn(session.sessionId)) {
+      return;
+    }
     announcer.push({ kind: 'finished', ...session, outcome: finalOutcome, summary: result?.summary ?? null });
   };
 
@@ -234,6 +247,10 @@ export function createAssistantService(deps: {
     handleFinished({ sessionId, outcome }: { sessionId: string; outcome: AssistantOutcome }): void {
       const session = deps.describe(sessionId);
       if (!session) {
+        return;
+      }
+      if (deps.chat.isOwn(sessionId)) {
+        pushState();
         return;
       }
       const finishedAt = deps.now();
@@ -261,6 +278,9 @@ export function createAssistantService(deps: {
     },
 
     handleMonitorChange: pushState,
+    readBoard,
+    /** Reads `text` out in one tab, or without one on the devices chosen for reports. */
+    speak,
     refreshVoices,
 
     /** Adds a tab. It gets its first state with its first presence, sent right after this. */
@@ -317,12 +337,25 @@ export function createAssistantService(deps: {
         case 'preview-voice':
           client.send({ type: 'speak', text: PREVIEW_TEXT, voice: command.voice });
           return;
+        case 'open-chat':
+          deps.chat.open();
+          break;
+        case 'new-chat':
+          deps.chat.startNew();
+          break;
+        case 'speak-next-reply':
+          deps.chat.listenForReply(connectionId);
+          return;
+        case 'forget-remembered':
+          deps.gate.forget(command.id);
+          break;
       }
       pushState();
     },
 
     disconnect(connectionId: string): void {
       clients.delete(connectionId);
+      deps.chat.stopListening(connectionId);
       deps.devices.disconnect(connectionId);
       pushState();
     },

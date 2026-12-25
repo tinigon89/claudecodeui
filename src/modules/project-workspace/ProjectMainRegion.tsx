@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 
 import { AssistantPage, AssistantSpeechNotice } from '@/modules/assistant';
 import { useIsMember } from '@/modules/auth';
+import AssistantChatPanel from '@/modules/project-workspace/AssistantChatPanel';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
 import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
@@ -65,7 +66,25 @@ function ProjectMainRegion({
   }, [navigate, setActiveTab]);
 
   if (isAssistantOpen) {
-    return <AssistantPage isMobile={isMobile} onMenuClick={handleOpenSidebar} onOpenSession={handleOpenFromAssistant} />;
+    return (
+      <AssistantPage
+        isMobile={isMobile}
+        onMenuClick={handleOpenSidebar}
+        onOpenSession={handleOpenFromAssistant}
+        renderChat={(chat, onVoiceInput) => (
+          // A new conversation must not keep the old one's messages or draft on screen.
+          <AssistantChatPanel
+            key={chat.sessionId}
+            chat={chat}
+            ws={ws}
+            sendMessage={sendMessage}
+            onVoiceInput={onVoiceInput}
+            onNavigateToSession={handleNavigateToSession}
+            onShowSettings={openSettings}
+          />
+        )}
+      />
+    );
   }
 
   return (

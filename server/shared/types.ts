@@ -2050,6 +2050,40 @@ export type AssistantState = {
   voiceEnabled: boolean;
   voices: AssistantVoice[];
   voice: string | null;
+  /** The conversation with the assistant; null until the user first opens it. */
+  chat: AssistantChat | null;
+  remembered: AssistantRemembered[];
+};
+
+/** Where the user talks to the assistant: an ordinary Claude session in the assistant's own folder. */
+export type AssistantChat = { sessionId: string; projectId: string; projectPath: string; projectName: string };
+
+/** Something the user told the assistant not to ask about again. `label` says what it covers. */
+export type AssistantRemembered = { id: string; label: string; createdAt: number };
+
+/**
+ * What the assistant's gate says about one tool call. `default` leaves it to
+ * Claude Code, for tools that are a question themselves. Call `accept` when the
+ * user allowed an `ask`; `rememberLabel` is null when it must be asked every time.
+ */
+export type AssistantToolVerdict = {
+  decision: 'allow' | 'ask' | 'default';
+  rememberLabel: string | null;
+  accept(isRemembered: boolean): void;
+};
+
+/**
+ * What the provider runtime service adds to a run of the assistant's own
+ * session, and to no other. The Claude runtime asks `checkTool` before every
+ * tool call and must not start without that hook. `createMcpServers` is called
+ * once per process, because a server instance serves only one.
+ */
+export type AssistantRun = {
+  checkTool(toolName: string, input: unknown, cwd?: string): AssistantToolVerdict;
+  createMcpServers(): AnyRecord;
+  excludedMcpServers: string[];
+  systemPrompt: string;
+  memoryDirectory: string;
 };
 
 /**
@@ -2080,7 +2114,14 @@ export type AssistantCommand =
   | { type: 'forget-device'; deviceId: string }
   | { type: 'read-summary' }
   | { type: 'set-voice'; voice: string }
-  | { type: 'preview-voice'; voice: string };
+  | { type: 'preview-voice'; voice: string }
+  /** Starts the conversation when there is none yet. */
+  | { type: 'open-chat' }
+  /** Leaves the current conversation and starts an empty one. */
+  | { type: 'new-chat' }
+  /** The user asked aloud, so this tab reads the answer out. */
+  | { type: 'speak-next-reply' }
+  | { type: 'forget-remembered'; id: string };
 
 /** A server message on `/assistant-ws`. `speak` goes only to tabs that must say it. */
 export type AssistantFrame =

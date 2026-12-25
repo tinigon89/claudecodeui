@@ -1,12 +1,14 @@
-import { Menu, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Menu, Sparkles, SquarePen, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import AssistantDevicePanel from '@/modules/assistant/AssistantDevicePanel';
+import AssistantRememberedPanel from '@/modules/assistant/AssistantRememberedPanel';
 import { useAssistant } from '@/modules/assistant/context/AssistantProvider';
 import { toServerTimeMs } from '@/shared/serverClock';
-import type { AssistantApprovalItem, AssistantFinishedItem, AssistantRunningItem } from '@/shared/types';
+import type { AssistantApprovalItem, AssistantChat, AssistantFinishedItem, AssistantRunningItem } from '@/shared/types';
 import { Button, Card, ScrollArea } from '@/shared/ui';
+import { cn } from '@/shared/utils';
 
 const CLOCK_REFRESH_MS = 30_000;
 
@@ -20,6 +22,8 @@ type AssistantPageProps = {
   isMobile: boolean;
   onMenuClick: () => void;
   onOpenSession: (sessionId: string) => void;
+  /** Draws the conversation; the chat itself belongs to the workspace, which has its connection. */
+  renderChat: (chat: AssistantChat, onVoiceInput: () => void) => ReactNode;
 };
 
 type SessionRowProps = {
@@ -132,10 +136,26 @@ function BoardSection({ title, count, action, children }: { title: string; count
   );
 }
 
-/** Rendered by ProjectMainRegion on `/assistant`: what every session is doing, and what waits for the user. */
-export default function AssistantPage({ isMobile, onMenuClick, onOpenSession }: AssistantPageProps) {
-  const { state, connected, markSeen, resolveApproval, setVoiceEnabled, readSummary } = useAssistant();
-  const board = state?.board;
+/**
+ * Rendered by ProjectMainRegion on `/assistant`: the conversation with the assistant, beside
+ * what every session is doing and what waits for the user. A narrow screen shows one of the two.
+ */
+export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, renderChat }: AssistantPageProps) {
+  const {
+    state, connected, markSeen, resolveApproval, setVoiceEnabled, readSummary, openChat, startNewChat, speakNextReply,
+  } = useAssistant();
+  // Which half a narrow screen shows; a wide one has room for both.
+  const [isBoardShown, setIsBoardShown] = useState(false);
+  const chat = state?.chat ?? null;
+  // The assistant's own requests are answered in the conversation, on this same page.
+  const board = state && { ...state.board, waiting: state.board.waiting.filter((item) => item.sessionId !== chat?.sessionId) };
+
+  const needsChat = connected && state !== null && chat === null;
+  useEffect(() => {
+    if (needsChat) {
+      openChat();
+    }
+  }, [needsChat, openChat]);
   const isEmpty = board && Object.values(board).every((items) => items.length === 0);
 
   const finishedRows = (items: AssistantFinishedItem[]) => items.map((item) => (
@@ -157,6 +177,26 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession }: 
         <h1 className="flex-1 text-base font-semibold">Trợ lý</h1>
         {state && (
           <>
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn(ACTION_CLASS, 'lg:hidden')}
+              aria-pressed={isBoardShown}
+              onClick={() => setIsBoardShown((isShown) => !isShown)}
+            >
+              {isBoardShown ? 'Trò chuyện' : `Bảng việc${board && board.waiting.length > 0 ? ` (${board.waiting.length})` : ''}`}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className={ACTION_CLASS}
+              aria-label="Cuộc trò chuyện mới"
+              title="Cuộc trò chuyện mới"
+              disabled={!connected || !chat}
+              onClick={startNewChat}
+            >
+              <SquarePen />
+            </Button>
             <Button variant="outline" size="sm" className={ACTION_CLASS} disabled={!connected} onClick={readSummary}>Nghe tóm tắt</Button>
             <Button
               variant="outline"
@@ -184,44 +224,54 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession }: 
         )}
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
-        {state && board && (
-          <div className="mx-auto max-w-3xl space-y-6 p-3 sm:p-6">
-            {isEmpty && <p className="py-8 text-center text-sm text-muted-foreground">Chưa có gì cần bạn xem.</p>}
-            {board.waiting.length > 0 && (
-              <BoardSection title="Chờ bạn" count={board.waiting.length}>
-                {board.waiting.map((item, position) => (
-                  <ApprovalRow
-                    // A decision lost with the connection can be made again.
-                    key={`${item.requestId}:${connected}`}
-                    item={item}
-                    position={position}
-                    connected={connected}
-                    onDecide={(allow) => resolveApproval(item.requestId, allow)}
-                    onOpen={() => onOpenSession(item.sessionId)}
-                  />
-                ))}
-              </BoardSection>
-            )}
-            {board.running.length > 0 && (
-              <BoardSection title="Đang chạy" count={board.running.length}>
-                <RunningRows items={board.running} onOpen={onOpenSession} />
-              </BoardSection>
-            )}
-            {board.failed.length > 0 && (
-              <BoardSection title="Lỗi" count={board.failed.length} action={board.finished.length === 0 && seenButton}>
-                {finishedRows(board.failed)}
-              </BoardSection>
-            )}
-            {board.finished.length > 0 && (
-              <BoardSection title="Vừa xong" count={board.finished.length} action={seenButton}>
-                {finishedRows(board.finished)}
-              </BoardSection>
-            )}
-            <AssistantDevicePanel />
-          </div>
-        )}
-      </ScrollArea>
+      <div className="flex min-h-0 flex-1">
+        <section aria-label="Trò chuyện" className={cn('min-h-0 min-w-0 flex-1 lg:block', isBoardShown && 'hidden')}>
+          {chat
+            ? renderChat(chat, speakNextReply)
+            : <p className="p-8 text-center text-sm text-muted-foreground">Đang mở cuộc trò chuyện…</p>}
+        </section>
+        <ScrollArea
+          className={cn('min-h-0 flex-1 lg:block lg:w-96 lg:flex-none lg:border-l lg:border-border/50', !isBoardShown && 'hidden')}
+        >
+          {state && board && (
+            <div className="mx-auto max-w-3xl space-y-6 p-3 sm:p-6 lg:p-4">
+              {isEmpty && <p className="py-8 text-center text-sm text-muted-foreground">Chưa có gì cần bạn xem.</p>}
+              {board.waiting.length > 0 && (
+                <BoardSection title="Chờ bạn" count={board.waiting.length}>
+                  {board.waiting.map((item, position) => (
+                    <ApprovalRow
+                      // A decision lost with the connection can be made again.
+                      key={`${item.requestId}:${connected}`}
+                      item={item}
+                      position={position}
+                      connected={connected}
+                      onDecide={(allow) => resolveApproval(item.requestId, allow)}
+                      onOpen={() => onOpenSession(item.sessionId)}
+                    />
+                  ))}
+                </BoardSection>
+              )}
+              {board.running.length > 0 && (
+                <BoardSection title="Đang chạy" count={board.running.length}>
+                  <RunningRows items={board.running} onOpen={onOpenSession} />
+                </BoardSection>
+              )}
+              {board.failed.length > 0 && (
+                <BoardSection title="Lỗi" count={board.failed.length} action={board.finished.length === 0 && seenButton}>
+                  {finishedRows(board.failed)}
+                </BoardSection>
+              )}
+              {board.finished.length > 0 && (
+                <BoardSection title="Vừa xong" count={board.finished.length} action={seenButton}>
+                  {finishedRows(board.finished)}
+                </BoardSection>
+              )}
+              <AssistantRememberedPanel />
+              <AssistantDevicePanel />
+            </div>
+          )}
+        </ScrollArea>
+      </div>
     </div>
   );
 }

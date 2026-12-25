@@ -76,8 +76,8 @@ const Probe = () => {
   });
   return null;
 };
-const tree = (viewingSessionId: string | null) => (
-  <AssistantProvider viewingSessionId={viewingSessionId}><Probe /></AssistantProvider>
+const tree = (openSessionId: string | null, isPageOpen = false) => (
+  <AssistantProvider openSessionId={openSessionId} isPageOpen={isPageOpen}><Probe /></AssistantProvider>
 );
 const socket = () => FakeWebSocket.instances.at(-1) as FakeWebSocket;
 const presences = () => socket().sent.filter((message) => message.type === 'presence');
@@ -86,6 +86,8 @@ const stateWith = (overrides: Partial<AssistantState> = {}): AssistantState => (
   board: { waiting: [], running: [], finished: [], failed: [] },
   devices: [],
   voiceEnabled: true,
+  chat: null,
+  remembered: [],
   voices: [],
   voice: null,
   ...overrides,
@@ -371,4 +373,15 @@ test('the actions send their messages', () => {
     { type: 'set-voice', voice: 'truc-ly' },
     { type: 'preview-voice', voice: 'mai-anh' },
   ]);
+});
+
+test('on the assistant\'s page the session being looked at is the conversation', async () => {
+  const view = render(tree(null, true));
+  socket().serverOpens();
+  assert.equal(presences().at(-1)?.viewingSessionId, null);
+  const chat = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'ws' };
+  await socket().serverSends({ type: 'state', state: stateWith({ chat }) });
+  assert.equal(presences().at(-1)?.viewingSessionId, 'own');
+  view.rerender(tree('s1'));
+  assert.equal(presences().at(-1)?.viewingSessionId, 's1');
 });
