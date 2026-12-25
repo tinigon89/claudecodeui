@@ -31,6 +31,7 @@ function createAssistantRun(decide: (toolName: string) => Decision, rememberLabe
     createMcpServers: () => ({ assistant: { type: 'sdk' } }),
     excludedMcpServers: ['cloudcli-browser'],
     systemPrompt: 'Nói tiếng Việt.',
+    turnNote: null,
     memoryDirectory: '/ws/memory',
   };
   return { run, accepted, turns };
@@ -160,4 +161,14 @@ test('the gate is told when the answer is complete', async () => {
   const { run, turns } = createAssistantRun(() => 'ask');
   await withRun({ assistantRun: run }, async () => { assert.equal(turns.ended, 0); });
   assert.equal(turns.ended, 1);
+});
+
+test('a note goes to Claude with the message, and only when there is one', async () => {
+  const { run } = createAssistantRun(() => 'ask');
+  for (const [turnNote, expected] of [['Trả lời ngắn.', 'Trả lời ngắn.'], [null, undefined]] as const) {
+    await withRun({ assistantRun: { ...run, turnNote } }, async (sdk) => {
+      const answer = await sdk.hooks.UserPromptSubmit[0].hooks[0]({});
+      assert.equal(answer.hookSpecificOutput?.additionalContext, expected);
+    });
+  }
 });

@@ -1744,6 +1744,11 @@ async function queryClaudeSDK(
     // Runs before every allow rule of the user's own settings, and for
     // subagents too. `ask` sends the call on to `canUseTool` below.
     if (assistantRun) {
+      sdkOptions.hooks.UserPromptSubmit = [{
+        hooks: [async () => (assistantRun?.turnNote
+          ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: assistantRun.turnNote } }
+          : {})],
+      }];
       sdkOptions.hooks.PreToolUse = [{
         matcher: '',
         hooks: [async (input: AnyRecord) => {

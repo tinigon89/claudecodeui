@@ -147,7 +147,7 @@ test('a request for approval is announced once, and shown as what is being waite
   await say('Dọn thư mục');
   world.change({}, 'r1');
   world.change({}, 'r1');
-  assert.equal(actions.speakHere.mock.calls.length, 1);
+  assert.deepEqual(actions.speakHere.mock.calls, [['Mình nghe đây.'], ['Có một việc cần bạn duyệt trên màn hình.']]);
   assert.equal(world.call().isWaitingForApproval, true);
 });
 

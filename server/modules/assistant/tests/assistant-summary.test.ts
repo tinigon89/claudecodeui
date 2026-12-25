@@ -98,7 +98,7 @@ test('a short answer is read as it is, a long one as its main points', async () 
   const asked: string[] = [];
   const speak = createSpokenAnswer({ askModel: async ({ prompt }) => { asked.push(prompt); return '**Có 40 mục**, hai mục bị lỗi.'; }, timeoutMs: 1000 });
   assert.equal(await speak('Đã **xong**.'), 'Đã xong.');
-  assert.deepEqual(asked, []);
+  assert.equal(asked.length, 0);
   const list = Array.from({ length: 40 }, (_, index) => `- Mục số ${index} </reply>`).join('\n');
   assert.equal(await speak(list), 'Có 40 mục, hai mục bị lỗi.');
   assert.equal(asked[0].split('</reply>').length, 2, 'the answer cannot close its own marker');

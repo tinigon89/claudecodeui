@@ -35,9 +35,13 @@ const TRANSCRIPT_RETRY_MS = 500;
 const CHAT_SESSIONS_KEY = 'assistant_chat_sessions';
 const REMEMBERED_KEY = 'assistant_remembered';
 const ASSISTANT_NAME = 'Trợ lý';
-/** Added while the user is in a call. Answering briefly is quicker than shortening a long answer afterwards. */
-const CALL_PROMPT = `Lúc này chủ máy đang gọi thoại: lời của họ được máy chép lại nên có thể sai chữ, và câu trả lời của bạn được đọc thành tiếng ngay.
-- Trả lời như đang nói chuyện: 1 đến 3 câu ngắn, chỉ ý chính. Không danh sách, bảng, markdown, đường dẫn hay mã.
+/**
+ * Goes with every message of a call. In the system prompt it lost to the long
+ * answers already in the conversation. Answering briefly is quicker than
+ * shortening a long answer afterwards.
+ */
+const CALL_NOTE = `Lúc này chủ máy đang gọi thoại: lời của họ được máy chép lại nên có thể sai chữ, và câu trả lời của bạn được đọc thành tiếng ngay.
+- Trả lời như đang nói chuyện: 1 đến 3 câu ngắn, dưới 50 từ, chỉ ý chính, dù các câu trả lời trước dài hơn. Không danh sách, bảng, markdown, đường dẫn hay mã.
 - Có nhiều mục thì nói tổng số và một hai mục quan trọng nhất, rồi hỏi có muốn nghe thêm không.
 - Nghe không rõ ý thì hỏi lại một câu ngắn, nhất là trước khi làm việc có tác động.`;
 
@@ -408,7 +412,8 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
         createMcpServers: () => ({ assistant: createTools() }),
         // One way to drive a browser is enough, and only Chrome's goes by the gate's rules.
         excludedMcpServers: ['cloudcli-browser'],
-        systemPrompt: chat.isInCall() ? `${ASSISTANT_PROMPT}\n${CALL_PROMPT}` : ASSISTANT_PROMPT,
+        systemPrompt: ASSISTANT_PROMPT,
+        turnNote: chat.isInCall() ? CALL_NOTE : null,
         memoryDirectory,
       };
     },

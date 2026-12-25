@@ -12,6 +12,26 @@ const HANG_UP = /^(kết thúc|dừng|tắt|ngắt|cúp) (cuộc gọi|máy)( đ
 /** What Whisper writes down when there was only noise: lines from the videos it learned from. */
 const NOISE_TRANSCRIPT = /hãy subscribe|đăng ký kênh|ghiền mì gõ|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn/i;
 
+/** Half a second of silence (8 kHz, 8 bit, mono). */
+function createSilentClip(): Blob {
+  const samples = 4000;
+  const header = new DataView(new ArrayBuffer(44));
+  const writeText = (offset: number, value: string) => [...value].forEach((letter, index) => header.setUint8(offset + index, letter.charCodeAt(0)));
+  writeText(0, 'RIFF');
+  header.setUint32(4, 36 + samples, true);
+  writeText(8, 'WAVEfmt ');
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, 8000, true);
+  header.setUint32(28, 8000, true);
+  header.setUint16(32, 1, true);
+  header.setUint16(34, 8, true);
+  writeText(36, 'data');
+  header.setUint32(40, samples, true);
+  return new Blob([header, new Uint8Array(samples).fill(128)], { type: 'audio/wav' });
+}
+
 const cleanTranscript = (text: string) => text.trim().replace(/[.!?…,\s]+$/u, '');
 
 const describeStartError = (error: unknown): string => {
@@ -78,6 +98,10 @@ export function useAssistantCall(pendingRequestId: string | null) {
       }
       microphoneRef.current = microphone;
       setPhase('listening');
+      // Both voice models are unloaded after a quiet spell and take seconds to come back.
+      // The greeting wakes one of them and tells the user they can talk; the clip wakes the other.
+      actionsRef.current.speakHere('Mình nghe đây.');
+      transcribeVoice(createSilentClip(), 'silence.wav').catch(() => undefined);
     } catch (error) {
       if (callIdRef.current === callId) {
         setPhase(null);

@@ -2087,6 +2087,8 @@ export type AssistantRun = {
   createMcpServers(): AnyRecord;
   excludedMcpServers: string[];
   systemPrompt: string;
+  /** Told to Claude with this turn's message but not shown in the chat; null when there is nothing to add. */
+  turnNote: string | null;
   memoryDirectory: string;
 };
 
