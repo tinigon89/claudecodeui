@@ -296,8 +296,21 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // because that request reads it from storage.
   const publishSession = useCallback(async (nextUser: AuthUser, nextToken: string) => {
     persistToken(nextToken);
+    // Nothing reads the account again before a reload, so it must be published
+    // with its role: ask once when the server's answer lacks it.
+    let sessionUser = nextUser;
+    if (!sessionUser.role) {
+      try {
+        const response = await api.auth.user();
+        const payload = response.ok ? await parseJsonSafely<AuthUserPayload>(response) : null;
+        sessionUser = payload?.user ?? nextUser;
+      } catch (caughtError) {
+        // The sign-in itself succeeded; a server without roles has only admins.
+        console.warn('[Auth] Reading the signed-in account failed:', caughtError);
+      }
+    }
     await checkOnboardingStatus();
-    setUser(nextUser);
+    setUser(sessionUser);
     setToken(nextToken);
     setNeedsSetup(false);
   }, [checkOnboardingStatus]);

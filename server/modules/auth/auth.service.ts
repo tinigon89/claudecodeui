@@ -5,13 +5,14 @@ import {
   isUniqueConstraintError,
   isUsernameLongEnough,
 } from '@/shared/utils.js';
+import type { UserRole } from '@/shared/types.js';
 
 type AuthUser = {
   id: number | bigint;
   username: string;
 };
 
-type AuthLoginUser = AuthUser & { password_hash: string };
+type AuthLoginUser = AuthUser & { password_hash: string; role: UserRole };
 
 type AuthDependencies = {
   users: {
@@ -78,7 +79,8 @@ export function createAuthService(dependencies: AuthDependencies) {
 
         return {
           success: true,
-          user: { id: user.id, username: user.username },
+          // The only account this can create is the owner's.
+          user: { id: user.id, username: user.username, role: 'admin' as const },
           token,
         };
       } catch (error) {
@@ -117,7 +119,8 @@ export function createAuthService(dependencies: AuthDependencies) {
       dependencies.users.updateLastLogin(numericUserId(user.id));
       return {
         success: true,
-        user: { id: user.id, username: user.username },
+        // The client hides what a member may not do as soon as it signs in.
+        user: { id: user.id, username: user.username, role: user.role },
         token: dependencies.generateToken(user),
       };
     },
