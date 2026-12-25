@@ -150,6 +150,9 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
   // The assistant's own requests are answered in the conversation, on this same page.
   const board = state && { ...state.board, waiting: state.board.waiting.filter((item) => item.sessionId !== chat?.sessionId) };
 
+  // They are about the reports, and a phone has no room for them beside the chat's buttons.
+  const reportButtonClass = cn(ACTION_CLASS, !isBoardShown && 'hidden sm:inline-flex');
+
   const needsChat = connected && state !== null && chat === null;
   useEffect(() => {
     if (needsChat) {
@@ -174,13 +177,13 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
           <Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Mở menu" onClick={onMenuClick}><Menu /></Button>
         )}
         <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
-        <h1 className="flex-1 text-base font-semibold">Trợ lý</h1>
+        <h1 className="flex-1 whitespace-nowrap text-base font-semibold">Trợ lý</h1>
         {state && (
           <>
             <Button
               variant="outline"
               size="sm"
-              className={cn(ACTION_CLASS, 'lg:hidden')}
+              className={cn(ACTION_CLASS, 'xl:hidden')}
               aria-pressed={isBoardShown}
               onClick={() => setIsBoardShown((isShown) => !isShown)}
             >
@@ -197,11 +200,11 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
             >
               <SquarePen />
             </Button>
-            <Button variant="outline" size="sm" className={ACTION_CLASS} disabled={!connected} onClick={readSummary}>Nghe tóm tắt</Button>
+            <Button variant="outline" size="sm" className={reportButtonClass} disabled={!connected} onClick={readSummary}>Nghe tóm tắt</Button>
             <Button
               variant="outline"
               size="sm"
-              className={ACTION_CLASS}
+              className={reportButtonClass}
               role="switch"
               aria-checked={state.voiceEnabled}
               aria-label="Đọc báo cáo"
@@ -225,16 +228,16 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
       </div>
 
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Trò chuyện" className={cn('min-h-0 min-w-0 flex-1 lg:block', isBoardShown && 'hidden')}>
+        <section aria-label="Trò chuyện" className={cn('min-h-0 min-w-0 flex-1 xl:block', isBoardShown && 'hidden')}>
           {chat
             ? renderChat(chat, speakNextReply)
             : <p className="p-8 text-center text-sm text-muted-foreground">Đang mở cuộc trò chuyện…</p>}
         </section>
         <ScrollArea
-          className={cn('min-h-0 flex-1 lg:block lg:w-96 lg:flex-none lg:border-l lg:border-border/50', !isBoardShown && 'hidden')}
+          className={cn('min-h-0 flex-1 xl:block xl:w-96 xl:flex-none xl:border-l xl:border-border/50', !isBoardShown && 'hidden')}
         >
           {state && board && (
-            <div className="mx-auto max-w-3xl space-y-6 p-3 sm:p-6 lg:p-4">
+            <div className="mx-auto max-w-3xl space-y-6 p-3 sm:p-6 xl:p-4">
               {isEmpty && <p className="py-8 text-center text-sm text-muted-foreground">Chưa có gì cần bạn xem.</p>}
               {board.waiting.length > 0 && (
                 <BoardSection title="Chờ bạn" count={board.waiting.length}>

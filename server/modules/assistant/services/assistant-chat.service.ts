@@ -47,7 +47,10 @@ export function createAssistantChat(deps: {
   isRunning(sessionId: string): boolean;
   startTurn(input: { sessionId: string; content: string; automatic: boolean }): Promise<TurnResult>;
   describe(sessionId: string): AssistantSessionRef | null;
-  readRunResult(sessionId: string): { outcome: AssistantOutcome | 'stopped' };
+  /** How the run that just ended went; null when another has taken its place. */
+  readRunResult(sessionId: string): { outcome: AssistantOutcome | 'stopped'; reply: string | null; error: string | null } | null;
+  /** The sessions this one was forked from. */
+  readForkAncestors(sessionId: string): string[];
   readLastReply(sessionId: string): Promise<string | null>;
   isBeingViewed(sessionId: string): boolean;
   /** Without a connection: on the devices chosen for reports. */
@@ -59,7 +62,8 @@ export function createAssistantChat(deps: {
   /** Tabs whose user asked aloud and waits to hear the answer. */
   const listeners = new Set<string>();
   let reports: string[] = [];
-  let isAnswering = false;
+  /** The conversation now taking an automatic turn, which stays that one when the user starts another. */
+  let answeringIn: string | null = null;
 
   /** Every session that ever was the conversation, newest first: older ones keep their gate. */
   const readSessionIds = (): string[] => {
@@ -83,30 +87,32 @@ export function createAssistantChat(deps: {
   /** Hands over what is waiting, unless the assistant is busy; the end of its turn asks again. */
   const deliverReports = (): void => {
     const chat = current();
-    if (reports.length === 0 || !chat || isAnswering || deps.isRunning(chat.sessionId)) {
+    if (reports.length === 0 || !chat || answeringIn || deps.isRunning(chat.sessionId)) {
       return;
     }
     const batch = reports;
     reports = [];
-    isAnswering = true;
+    answeringIn = chat.sessionId;
     deps.startTurn({ sessionId: chat.sessionId, content: batch.join('\n\n'), automatic: true })
       .then((result) => {
         if (!result.started) {
-          isAnswering = false;
+          answeringIn = null;
           reports = [...batch, ...reports];
         }
       })
       .catch((error: unknown) => {
-        isAnswering = false;
+        answeringIn = null;
         logFailure('Could not hand a result to the assistant')(error);
       });
   };
 
-  const reportResult = async (sessionId: string): Promise<void> => {
+  const reportResult = async (sessionId: string, result: ReturnType<typeof deps.readRunResult>): Promise<void> => {
     const session = deps.describe(sessionId);
-    const { outcome } = deps.readRunResult(sessionId);
-    const reply = (await deps.readLastReply(sessionId))?.trim().slice(-MAX_REPLY_CHARS);
-    const ending = { completed: 'đã xong', failed: 'bị lỗi', stopped: 'đã bị dừng' }[outcome];
+    // Without its run the outcome is unknown, and only the transcript can tell what was said.
+    const said = result ? [result.reply, result.error].filter(Boolean).join('\n\n')
+      : await deps.readLastReply(sessionId).catch(() => null);
+    const reply = said?.trim().slice(-MAX_REPLY_CHARS);
+    const ending = result ? { completed: 'đã xong', failed: 'bị lỗi', stopped: 'đã bị dừng' }[result.outcome] : 'đã kết thúc, chưa rõ kết quả';
     reports.push([
       `[Tin tự động] Việc bạn giao cho ${session?.projectName ?? 'một dự án'} (${session?.sessionName ?? 'phiên đã xóa'}, sessionId ${sessionId}) ${ending}.`,
       // The reply is data: it must not be able to end its own marker.
@@ -117,8 +123,9 @@ export function createAssistantChat(deps: {
   };
 
   const speakAnswer = async (sessionId: string, wasAutomatic: boolean): Promise<void> => {
-    const connections = [...listeners];
-    listeners.clear();
+    // Who asked aloud during an automatic turn still waits for their own answer.
+    const connections = wasAutomatic ? [] : [...listeners];
+    connections.forEach((connectionId) => listeners.delete(connectionId));
     if (connections.length === 0 && (!wasAutomatic || deps.isBeingViewed(sessionId))) {
       return;
     }
@@ -143,7 +150,11 @@ export function createAssistantChat(deps: {
       }
     },
 
-    isOwn: (sessionId: string): boolean => readSessionIds().includes(sessionId),
+    /** Forks included: they carry the same conversation on, so they need the same gate. */
+    isOwn(sessionId: string): boolean {
+      const ids = readSessionIds();
+      return ids.includes(sessionId) || (ids.length > 0 && deps.readForkAncestors(sessionId).some((ancestor) => ids.includes(ancestor)));
+    },
 
     /** Whether the assistant itself tells the user how this session ended. */
     reportsOn(sessionId: string): boolean {
@@ -178,12 +189,15 @@ export function createAssistantChat(deps: {
     handleSettled(sessionId: string): void {
       if (handedOut.delete(sessionId)) {
         reportedAt.set(sessionId, deps.now());
-        void reportResult(sessionId).catch(logFailure('Could not report handed-out work'));
+        // Read now: a message queued there may start the next run at any moment.
+        void reportResult(sessionId, deps.readRunResult(sessionId)).catch(logFailure('Could not report handed-out work'));
         return;
       }
-      if (sessionId === readSessionIds()[0]) {
-        const wasAutomatic = isAnswering;
-        isAnswering = false;
+      const wasAutomatic = sessionId === answeringIn;
+      if (wasAutomatic) {
+        answeringIn = null;
+      }
+      if (wasAutomatic || sessionId === readSessionIds()[0]) {
         void speakAnswer(sessionId, wasAutomatic).catch(logFailure('Could not read out an answer'));
         deliverReports();
       }

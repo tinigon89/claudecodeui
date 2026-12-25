@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 
+import { resolveToolPath } from '@/modules/assistant/services/assistant-gate.service.js';
 import type { AnyRecord, AssistantBoard } from '@/shared/types.js';
 
 const MAX_LISTED = 50;
@@ -91,10 +92,11 @@ export function createAssistantTools(actions: AssistantToolActions) {
         + 'Mỗi lần gọi là một lần duyệt cho cả danh sách, nên gộp các mục cùng thư mục vào một lần.',
       { paths: z.array(z.string()).min(1).max(500).describe('Đường dẫn đầy đủ') },
       async ({ paths }) => {
-        if (paths.some((entry) => !path.isAbsolute(entry))) {
-          return refuse('Mọi đường dẫn phải là đường dẫn đầy đủ.');
+        const items = paths.map((entry) => (path.isAbsolute(entry) ? resolveToolPath(entry, entry) : null));
+        if (!items.every((entry) => entry !== null)) {
+          return refuse('Mọi đường dẫn phải đầy đủ và viết đúng tên file, không có dấu chấm hay dấu cách thừa ở cuối.');
         }
-        const results = await trashFiles(paths);
+        const results = await trashFiles(items);
         const failed = results.filter((entry) => entry.error);
         const summary = `Đã chuyển ${results.length - failed.length}/${results.length} mục vào Thùng rác.`;
         return failed.length > 0 ? refuse(`${summary}\n${failed.map((entry) => `${entry.path}: ${entry.error}`).join('\n')}`) : answer(summary);

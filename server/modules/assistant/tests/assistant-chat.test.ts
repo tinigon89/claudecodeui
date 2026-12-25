@@ -17,6 +17,9 @@ function createWorld(options: { saved?: string } = {}) {
     /** False: a turn's promise settles only when the turn does. */
     settlesAtOnce: true,
     replies: new Map<string, string>(),
+    /** Another run started in the session before anyone asked how the first one went. */
+    isRunReplaced: false,
+    isTranscriptBroken: false,
     outcome: 'completed' as AssistantOutcome | 'stopped',
     viewed: new Set<string>(),
     spoken: [] as Array<[string, string | undefined]>,
@@ -34,8 +37,13 @@ function createWorld(options: { saved?: string } = {}) {
       return world.settlesAtOnce || !world.startResult.started ? Promise.resolve(world.startResult) : new Promise(() => {});
     },
     describe: (sessionId) => ({ sessionId, projectName: 'MC3D', sessionName: 'Sửa build' }),
-    readRunResult: () => ({ outcome: world.outcome }),
-    readLastReply: async (sessionId) => world.replies.get(sessionId) ?? null,
+    readRunResult: (sessionId) => (world.isRunReplaced ? null
+      : { outcome: world.outcome, reply: world.replies.get(sessionId) ?? null, error: world.outcome === 'failed' ? 'Hết hạn mức.' : null }),
+    readForkAncestors: (sessionId) => (sessionId === 'fork' ? ['middle', 'chat1'] : []),
+    readLastReply: async (sessionId) => {
+      if (world.isTranscriptBroken) throw new Error('unreadable');
+      return world.replies.get(sessionId) ?? null;
+    },
     isBeingViewed: (sessionId) => world.viewed.has(sessionId),
     speak: (text, connectionId) => { world.spoken.push([text, connectionId]); },
     now: () => clock,
@@ -52,6 +60,7 @@ test('one conversation lasts until the user starts another, and older ones stay 
   chat.startNew();
   assert.equal(chat.current()?.sessionId, 'chat2');
   assert.ok(chat.isOwn('chat1') && chat.isOwn('chat2') && !chat.isOwn('s1'));
+  assert.ok(chat.isOwn('fork'), 'a fork carries the conversation on, so it keeps the gate');
   world.missing.add('chat2');
   assert.equal(chat.current(), null);
   chat.open();
@@ -171,4 +180,54 @@ test('a reply is read without code, links and markup, and not for minutes', () =
   const long = toSpokenText('Một câu dài vừa phải. '.repeat(100));
   assert.ok(long.length <= 600 && long.endsWith('.'));
   assert.ok(toSpokenText('chữ '.repeat(400)).endsWith('…'));
+});
+
+test('a failed job says why, and an unknown ending is not called a success', async () => {
+  for (const [change, expected] of [
+    [{ outcome: 'failed' as const }, /bị lỗi[\s\S]*Hết hạn mức/],
+    [{ isRunReplaced: true }, /chưa rõ kết quả/],
+    [{ isRunReplaced: true, isTranscriptBroken: true }, /Không đọc được câu trả lời/],
+  ] as const) {
+    const { chat, world, flush } = createWorld();
+    Object.assign(world, change);
+    chat.open();
+    await chat.handOut('s1', 'a');
+    chat.handleSettled('s1');
+    await flush();
+    assert.match(world.turns[1].content, expected);
+  }
+});
+
+test('a new conversation started during an automatic turn still gets later results', async () => {
+  const { chat, world, flush } = createWorld();
+  chat.open();
+  await chat.handOut('s1', 'a');
+  await chat.handOut('s2', 'b');
+  chat.handleSettled('s1');
+  await flush();
+  chat.startNew();
+  chat.handleSettled('s2');
+  await flush();
+  assert.equal(world.turns.length, 3, 'the old conversation is still answering');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.equal(world.turns[3].sessionId, 'chat2');
+});
+
+test('asking aloud during an automatic turn waits for the answer to the question', async () => {
+  const { chat, world, flush } = createWorld();
+  chat.open();
+  await chat.handOut('s1', 'a');
+  chat.handleSettled('s1');
+  await flush();
+  chat.listenForReply('c1');
+  world.viewed.add('chat1');
+  world.replies.set('chat1', 'Báo cáo.');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.deepEqual(world.spoken, []);
+  world.replies.set('chat1', 'Trả lời.');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.deepEqual(world.spoken, [['Trả lời.', 'c1']]);
 });

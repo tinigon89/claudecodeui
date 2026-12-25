@@ -99,8 +99,8 @@ async function runSideQuestionQuery(
   const options: AnyRecord = {
     ...extraOptions,
     persistSession: false,
-    tools: SIDE_QUESTION_TOOLS,
-    allowedTools: SIDE_QUESTION_TOOLS,
+    tools: request.withoutTools ? [] : SIDE_QUESTION_TOOLS,
+    allowedTools: request.withoutTools ? [] : SIDE_QUESTION_TOOLS,
     permissionMode: 'dontAsk',
     // settingSources: [] only disables settings files. strictMcpConfig is the
     // option that actually ignores project .mcp.json, user settings and

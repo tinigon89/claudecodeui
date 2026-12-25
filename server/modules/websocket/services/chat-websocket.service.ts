@@ -1053,6 +1053,8 @@ export async function runDetachedChatTurn(
     userId: string | number | null;
     content: string;
     options?: AnyRecord;
+    /** Like `options`, but for this turn only: not saved as what the session is used with. */
+    turnOptions?: AnyRecord;
     /**
      * Aborts a run already in progress instead of refusing to start. A
      * scheduled message sets this: the user picked the time knowing it might
@@ -1120,6 +1122,7 @@ export async function runDetachedChatTurn(
     session,
     { sessionId: input.sessionId, content: input.content, options: input.options ?? {} },
     dependencies,
+    input.turnOptions,
   );
 }
 

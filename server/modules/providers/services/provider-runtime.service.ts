@@ -18,6 +18,12 @@ import type {
   SideQuestionSink,
 } from '@/shared/types.js';
 
+/** The assistant module's sessions. `findRun` is null for any other session, and throws to refuse a run. */
+type AssistantSessions = {
+  isOwn(sessionId: string): boolean;
+  findRun(options: AnyRecord): AssistantRun | null;
+};
+
 type ProviderRuntimeServiceDependencies = {
   listProviders(): IProvider[];
   resolveProvider(provider: string): IProvider;
@@ -77,14 +83,14 @@ export function createProviderRuntimeService(
     },
   });
 
-  let findAssistantRun: ((options: AnyRecord) => AssistantRun | null) | null = null;
+  let assistantSessions: AssistantSessions | null = null;
 
   /**
    * Adds the assistant's gate to a run of its own session. The options come
    * partly from the client, so whatever they hold under that name is dropped.
    */
   const withAssistantRun = (options: AnyRecord): AnyRecord => {
-    const assistantRun = findAssistantRun?.(options) ?? null;
+    const assistantRun = assistantSessions?.findRun(options) ?? null;
     if (!assistantRun && !('assistantRun' in options)) {
       return options;
     }
@@ -116,11 +122,11 @@ export function createProviderRuntimeService(
     run,
 
     /**
-     * Used by the assistant module to have every run of its session, wherever
-     * it is started from, go through its gate. `find` throws to refuse a run.
+     * Used by the server entrypoint to have every run of the assistant's
+     * sessions, wherever it is started from, go through the assistant's gate.
      */
-    setAssistantRunFinder(find: (options: AnyRecord) => AssistantRun | null): void {
-      findAssistantRun = find;
+    setAssistantSessions(sessions: AssistantSessions): void {
+      assistantSessions = sessions;
     },
 
     hasRuntime(providerName: string): boolean {
@@ -191,7 +197,9 @@ export function createProviderRuntimeService(
         };
 
         if (provider.runtime.askSideQuestion) {
-          return await provider.runtime.askSideQuestion(request, sink, context);
+          // A side question asks nobody before it reads a file, so there it may read none.
+          const withoutTools = assistantSessions?.isOwn(request.appSessionId) === true;
+          return await provider.runtime.askSideQuestion(withoutTools ? { ...request, withoutTools } : request, sink, context);
         }
 
         // No runtime support: name it and stop, instead of guessing at an answer.

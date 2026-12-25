@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-import type { AnyRecord, AssistantRemembered, AssistantToolVerdict } from '@/shared/types.js';
+import type { AnyRecord, AssistantRemembered, AssistantRun, AssistantToolVerdict } from '@/shared/types.js';
 
 /** What one tool call comes to. `remember` is null for what must be asked every time. */
 type Classified =
@@ -12,14 +12,13 @@ const FREE: Classified = { decision: 'allow' };
 const ALWAYS_ASK: Classified = { decision: 'ask', remember: null };
 
 /** The assistant's own tools, as the CLI names them. */
-export const ASSISTANT_TOOL_PREFIX = 'mcp__assistant__';
+const ASSISTANT_TOOL_PREFIX = 'mcp__assistant__';
 const MAIL_PREFIX = 'mcp__flectar-mail__';
 const CHROME_PREFIX = 'mcp__claude-in-chrome__';
-const MAX_LABEL_CHARS = 160;
 
-/** They only look, or only organise the conversation itself. A subagent's own calls come through the gate too. */
+/** They only look, or only organise the conversation itself. */
 const FREE_TOOLS = new Set([
-  'WebSearch', 'ToolSearch', 'Skill', 'Agent', 'Task', 'TodoWrite', 'TodoRead', 'EnterPlanMode',
+  'WebSearch', 'ToolSearch', 'Skill', 'TodoWrite', 'TodoRead', 'EnterPlanMode',
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskOutput', 'TaskStop', 'BashOutput', 'KillShell',
   'ListMcpResourcesTool',
 ]);
@@ -27,7 +26,12 @@ const FREE_TOOLS = new Set([
 const INTERACTIVE_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const FREE_ASSISTANT_TOOLS = new Set(['get_board', 'list_projects', 'list_sessions', 'read_session']);
 const FREE_MAIL_TOOL = /^(list|read|search)_/;
-const UNREMEMBERED_MAIL_TOOL = /^(send|delete)_|_rule$/;
+/** Changes that send nothing and are undone with one click. */
+const REMEMBERED_MAIL_TOOLS: Record<string, string> = {
+  create_draft: 'Soạn thư nháp mới (không gửi)',
+  label_messages: 'Gắn hoặc bỏ nhãn thư',
+  mark_messages: 'Đánh dấu thư đã đọc, chưa đọc hoặc gắn sao',
+};
 
 const FREE_CHROME_TOOLS = new Set(['tabs_context_mcp', 'tabs_create_mcp', 'tabs_close_mcp', 'list_connected_browsers', 'resize_window']);
 const CHROME_VIEW_TOOLS = new Set(['read_page', 'find', 'get_page_text', 'read_console_messages', 'read_network_requests']);
@@ -35,49 +39,78 @@ const CHROME_VIEW_ACTIONS = new Set(['screenshot', 'wait', 'scroll', 'scroll_to'
 const VIEW_GRANT = 'chrome:view';
 const OPERATE_GRANT = 'chrome:operate';
 
-/** Files that hold a sign-in or a key, wherever they are. */
-const SECRET_PATH = /(^|[\\/])(\.env[^\\/]*|\.claude\.json[^\\/]*|\.credentials\.json|\.git-credentials|\.npmrc|\.netrc|_netrc|\.pypirc|auth\.db[^\\/]*|id_(rsa|dsa|ecdsa|ed25519)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|ppk|kdbx)|(credentials|secrets?)(\.[^\\/]*)?)$|(^|[\\/])\.(ssh|aws|gnupg|azure|kube)([\\/]|$)/i;
-/** Files that decide what Claude, git or this app may do. */
-const PROTECTED_PATH = /(^|[\\/])(\.claude|\.git|\.cloudcli|\.codex)([\\/]|$)|(^|[\\/])(CLAUDE(\.local)?\.md|AGENTS\.md|\.mcp\.json)$/i;
-/** A network path signs in to that machine; a device path or short name hides which file is meant. */
-const OPAQUE_PATH = /^[\\/]{2}|~\d/;
+/** Hidden folders hold sign-ins and settings; these few hold neither. */
+const OPEN_HIDDEN_FOLDERS = /[\\/]\.(claude[\\/](plugins|skills|projects)|github|vscode|agents)(?=[\\/])/gi;
+const HIDDEN_ENTRY = /[\\/]\./;
+/** Where programs, browsers included, keep their data. */
+const APP_DATA = /[\\/]AppData[\\/](?!Local[\\/]Temp[\\/])/i;
+const SECRET_NAME = /(secret|credential|passw|token|api[-_]?key|private[-_]?key)|^(auth\.(json|db.*)|id_(rsa|dsa|ecdsa|ed25519).*|_netrc|kubeconfig)$|\.(env|pem|key|pfx|p12|ppk|kdbx|jks|keystore|ovpn)$/i;
+/** Files that tell Claude what to do. */
+const INSTRUCTION_NAME = /^(CLAUDE(\.local)?|AGENTS|GEMINI|SKILL)\.md$/i;
+/** Writing more of these starts nothing. A script or a project file could be run by a command that was remembered. */
+const DOCUMENT_EXTENSION = /^\.(md|txt|csv|tsv|srt|vtt|log|html|svg|png|jpe?g|webp|gif|pdf|docx|xlsx|pptx)$/i;
 
-/** Deletes, sends or publishes. Never remembered, even word for word. */
-const RISKY_COMMAND = /\b(rm|rmdir|rd|del|erase|ri|unlink|shred|format|diskpart|remove-[a-z]+|clear-[a-z]+|push|deploy|publish|release|send-[a-z]+|reset|clean|kill|taskkill|stop-[a-z]+|shutdown|restart-[a-z]+|reg|set-executionpolicy|iex|invoke-expression)\b/i;
+/** Anything that can start another command, write a file, or have a value or a name filled in. */
+const SHELL_SYNTAX = /[;&<>`$(){}@\r\n%!^]/;
 /** Only these, alone or piped into each other, run without asking. */
 const LISTING_COMMAND = /^(ls|dir|pwd|gci|get-childitem|get-item|get-location|test-path|measure-object|select-object|sort-object|format-table|format-list)(\s|$)/i;
-/** Anything that can start another command, write a file or expand a value. */
-const SHELL_SYNTAX = /[;&<>`$(){}@\r\n%!]/;
+/**
+ * The only commands that may be remembered. A list of what is dangerous would
+ * always miss something, so whatever is not here is asked each time.
+ */
+const ROUTINE_COMMANDS = [
+  /^(npm|pnpm|yarn)( run)? (test|build|lint|typecheck|check)$/,
+  /^npx (tsc --noEmit|vitest run)$/,
+  /^git (status( -s| --short)?|log( --oneline)?( -\d+)?|diff( --stat)?|fetch|pull|branch|remote -v)$/,
+  /^gh (pr|issue|run) (list|status|view( \d+)?)$/,
+  /^(cargo|dotnet|go) (test|build|check|clippy|vet)$/,
+  /^flutter (test|analyze|doctor|build (apk|windows|web)( --(debug|release))?)$/,
+  /^(pytest|docker ps|docker compose ps|adb devices)$/,
+];
 
 const isRecord = (value: unknown): value is AnyRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const shorten = (label: string) => (label.length <= MAX_LABEL_CHARS ? label : `${label.slice(0, MAX_LABEL_CHARS - 1)}…`);
+const isWindows = process.platform === 'win32';
 
-/** The same call always gives the same text, whatever order its fields came in. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableJson).join(',')}]`;
+/**
+ * Used by the gate and by the Assistant module's recycle bin tool: the one file
+ * a path means, or null when Windows could read it as another. Windows drops
+ * dots and spaces at the end of a name, opens hidden streams after a colon,
+ * knows files by short names, and signs in to whatever machine `\\host` names.
+ */
+export function resolveToolPath(value: string, base: string): string | null {
+  // eslint-disable-next-line no-control-regex -- a control character is never part of an honest path
+  if (!value || /[\x00-\x1f]/.test(value) || /^[\\/]{2}/.test(value) || value.startsWith('~')) {
+    return null;
   }
-  if (isRecord(value)) {
-    return `{${Object.keys(value).sort().map((name) => `${JSON.stringify(name)}:${stableJson(value[name])}`).join(',')}}`;
+  if (isWindows) {
+    const hasDrive = /^[a-z]:[\\/]/i.test(value);
+    const names = (hasDrive ? value.slice(3) : value).split(/[\\/]/);
+    if ((!hasDrive && /^[\\/]/.test(value))
+      || names.some((name) => name.includes(':') || /~\d/.test(name) || (/[ .]$/.test(name) && name !== '.' && name !== '..'))) {
+      return null;
+    }
   }
-  return JSON.stringify(value) ?? 'null';
+  return path.resolve(base, value);
 }
 
 /** Lists files and nothing more: no other command, no environment or registry drive, no network path. */
 function isListingCommand(command: string): boolean {
-  return !SHELL_SYNTAX.test(command)
-    && !/(^|[\s"'=,])[\\/]{2}/.test(command)
-    && !/(?<![a-z])[a-z]{2,}:/i.test(command.replace(/https?:/gi, 'xx:'))
-    && command.split('|').every((part) => LISTING_COMMAND.test(part.trim()));
+  // Shells drop quotes before they read a path, so they must not hide one here.
+  const bare = command.replace(/["'\u2018-\u201f]/g, '');
+  const withoutDrives = bare.replace(/(^|[\s=,])[a-z]:(?=[\\/\s]|$)/gi, '$1');
+  return !SHELL_SYNTAX.test(bare)
+    && !withoutDrives.includes(':')
+    && !/(^|[\s=,])[\\/]{2}|[\s=,]\\[\\/]/.test(bare)
+    && bare.split('|').every((part) => LISTING_COMMAND.test(part.trim()));
 }
 
-/** The site a page address belongs to; null for anything that is not a web page. */
-function readDomain(address: unknown): string | null {
+/** The site a page address belongs to, with its port; null for anything that is not a web page. */
+function readSite(address: unknown): string | null {
   const value = text(address).trim();
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`);
-    return /^https?:$/.test(url.protocol) && url.hostname ? url.hostname.toLowerCase() : null;
+    return /^https?:$/.test(url.protocol) && url.host ? url.host.toLowerCase() : null;
   } catch {
     return null;
   }
@@ -93,13 +126,10 @@ export function createAssistantGate(deps: {
   workspace: string;
   /** Its notes: Markdown files here are its own to write. */
   memoryDirectory: string;
+  isFile(file: string): boolean;
   store: { get(): string | null; set(value: string): void };
   now(): number;
 }) {
-  /** What the user allowed in the browser. Good for one task, so a new turn starts without. */
-  const grants = new Set<string>();
-  let isAutomatic = false;
-
   const readRemembered = (): Array<AssistantRemembered & { key: string }> => {
     try {
       const entries: unknown = JSON.parse(deps.store.get() ?? '[]');
@@ -109,66 +139,93 @@ export function createAssistantGate(deps: {
     }
   };
 
-  const samePath = (value: string) => (process.platform === 'win32' ? value.toLowerCase() : value);
-  const resolvePath = (value: string, cwd?: string) => path.resolve(cwd || deps.workspace, value);
+  const samePath = (value: string) => (isWindows ? value.toLowerCase() : value);
+  const resolvePath = (value: unknown, cwd?: string) => resolveToolPath(text(value), cwd || deps.workspace);
+
+  const isSecret = (file: string): boolean =>
+    HIDDEN_ENTRY.test(file.replace(OPEN_HIDDEN_FOLDERS, '')) || APP_DATA.test(file) || SECRET_NAME.test(path.basename(file));
+  /** Nothing in a hidden folder is written unasked, be it a git hook, an agent or a setting. */
+  const isProtected = (file: string): boolean => HIDDEN_ENTRY.test(file) || isSecret(file) || INSTRUCTION_NAME.test(path.basename(file));
 
   const isOwnNote = (file: string): boolean => {
     const relative = path.relative(samePath(deps.memoryDirectory), samePath(file));
-    return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative) && /^[^:]+\.md$/i.test(relative);
+    return !relative.startsWith('..') && !path.isAbsolute(relative) && /\.md$/i.test(relative)
+      && !HIDDEN_ENTRY.test(`/${relative}`) && !INSTRUCTION_NAME.test(path.basename(relative));
   };
 
   const classifyRead = (value: unknown, cwd?: string): Classified => {
-    const target = text(value);
-    return OPAQUE_PATH.test(target) || SECRET_PATH.test(target) || (target && SECRET_PATH.test(resolvePath(target, cwd))) ? ALWAYS_ASK : FREE;
+    const file = resolvePath(value, cwd);
+    return file && !isSecret(file) ? FREE : ALWAYS_ASK;
+  };
+
+  const classifySearch = (toolName: string, input: AnyRecord, cwd?: string): Classified => {
+    if (toolName === 'Glob' && /^[\\/~]|:|\.\./.test(text(input.pattern))) {
+      return ALWAYS_ASK;
+    }
+    if (input.path === undefined && input.output_mode !== 'content') {
+      return FREE;
+    }
+    // Printing lines out of a whole folder prints those of any secret in it.
+    if (toolName === 'Grep' && input.output_mode === 'content') {
+      const file = resolvePath(input.path, cwd);
+      return file && deps.isFile(file) ? classifyRead(file) : ALWAYS_ASK;
+    }
+    return classifyRead(input.path, cwd);
   };
 
   const classifyWrite = (value: unknown, cwd?: string): Classified => {
-    const target = text(value);
-    if (!target || OPAQUE_PATH.test(target)) {
+    const file = resolvePath(value, cwd);
+    if (!file) {
       return ALWAYS_ASK;
     }
-    const file = resolvePath(target, cwd);
     if (isOwnNote(file)) {
       return FREE;
     }
-    if (SECRET_PATH.test(file) || PROTECTED_PATH.test(file)) {
+    const extension = path.extname(file).toLowerCase();
+    if (isProtected(file) || !DOCUMENT_EXTENSION.test(extension)) {
       return ALWAYS_ASK;
     }
     const folder = path.dirname(file);
-    return { decision: 'ask', remember: { key: `write:${samePath(folder)}`, label: `Sửa file trong ${folder}` } };
+    return {
+      decision: 'ask',
+      remember: { key: `write:${extension}:${samePath(folder)}`, label: `Tạo và sửa file ${extension} nằm ngay trong ${folder}` },
+    };
   };
 
   const classifyShell = (toolName: string, input: AnyRecord, cwd?: string): Classified => {
     const command = text(input.command).trim();
-    if (toolName !== 'Monitor' && isListingCommand(command)) {
+    if (toolName === 'Monitor') {
+      return ALWAYS_ASK;
+    }
+    if (isListingCommand(command)) {
       return FREE;
     }
-    if (!command || RISKY_COMMAND.test(command) || SECRET_PATH.test(command.replace(/["']/g, '')) || /\.env\b/i.test(command)) {
+    if (!ROUTINE_COMMANDS.some((routine) => routine.test(command))) {
       return ALWAYS_ASK;
     }
     const folder = cwd || deps.workspace;
-    return { decision: 'ask', remember: { key: `shell:${toolName}:${samePath(folder)}:${command}`, label: `Chạy ${command} trong ${folder}` } };
+    return { decision: 'ask', remember: { key: `shell:${toolName}:${samePath(folder)}:${command}`, label: `Chạy "${command}" trong ${folder}` } };
   };
 
   const classifyTrash = (input: AnyRecord): Classified => {
-    const paths = Array.isArray(input.paths) ? input.paths.map(text) : [];
-    const folders = new Set(paths.map((entry) => path.dirname(resolvePath(entry))));
-    if (paths.length === 0 || folders.size !== 1 || paths.some((entry) => !entry || OPAQUE_PATH.test(entry)
-      || SECRET_PATH.test(resolvePath(entry)) || PROTECTED_PATH.test(resolvePath(entry)))) {
+    const files = Array.isArray(input.paths) ? input.paths.map((entry) => resolveToolPath(text(entry), deps.workspace)) : [];
+    const folders = new Set(files.map((file) => (file ? path.dirname(file) : '')));
+    // A folder takes everything in it along, so only single files are ever remembered.
+    if (folders.size !== 1 || files.some((file) => !file || isProtected(file) || !deps.isFile(file))) {
       return ALWAYS_ASK;
     }
     const [folder] = folders;
-    return { decision: 'ask', remember: { key: `trash:${samePath(folder)}`, label: `Chuyển file trong ${folder} vào Thùng rác` } };
+    return { decision: 'ask', remember: { key: `trash:${samePath(folder)}`, label: `Chuyển file nằm ngay trong ${folder} vào Thùng rác` } };
   };
 
-  const classifyChrome = (name: string, input: AnyRecord): Classified => {
+  const classifyChrome = (name: string, input: AnyRecord, grants: Set<string>): Classified => {
     if (FREE_CHROME_TOOLS.has(name)) {
       return FREE;
     }
     if (name === 'browser_batch') {
       const actions = Array.isArray(input.actions) ? input.actions : [];
       const steps = actions.map((action: unknown) => (isRecord(action) && text(action.name)
-        ? classifyChrome(text(action.name).replace(CHROME_PREFIX, ''), isRecord(action.input) ? action.input : {})
+        ? classifyChrome(text(action.name).replace(CHROME_PREFIX, ''), isRecord(action.input) ? action.input : {}, grants)
         : ALWAYS_ASK));
       const asked = steps.flatMap((step) => (step.decision === 'ask' ? [step] : []));
       if (steps.length === 0 || asked.some((step) => !step.grants)) {
@@ -179,11 +236,11 @@ export function createAssistantGate(deps: {
 
     let needed: string[] | null = null;
     if (name === 'navigate') {
-      const domain = readDomain(input.url);
+      const site = readSite(input.url);
       if (/^(back|forward)$/i.test(text(input.url).trim())) {
         needed = [VIEW_GRANT];
-      } else if (domain) {
-        needed = [`chrome:site:${domain}`, VIEW_GRANT];
+      } else if (site) {
+        needed = [`chrome:site:${site}`, VIEW_GRANT];
       }
     } else if (CHROME_VIEW_TOOLS.has(name) || (name === 'computer' && CHROME_VIEW_ACTIONS.has(text(input.action)))) {
       needed = [VIEW_GRANT];
@@ -196,7 +253,7 @@ export function createAssistantGate(deps: {
     return needed.every((grant) => grants.has(grant)) ? FREE : { decision: 'ask', remember: null, grants: needed };
   };
 
-  const classify = (toolName: string, input: AnyRecord, cwd?: string): Classified => {
+  const classify = (toolName: string, input: AnyRecord, grants: Set<string>, cwd?: string): Classified => {
     if (INTERACTIVE_TOOLS.has(toolName)) {
       return { decision: 'default' };
     }
@@ -204,12 +261,15 @@ export function createAssistantGate(deps: {
       return FREE;
     }
     switch (toolName) {
+      case 'Agent':
+      case 'Task':
+        // Its calls come through this gate too, but only while it runs in this process.
+        return input.isolation === undefined ? FREE : ALWAYS_ASK;
       case 'Read':
         return classifyRead(input.file_path, cwd);
       case 'Glob':
-        return classifyRead(input.path, cwd);
       case 'Grep':
-        return SECRET_PATH.test(text(input.glob)) || /\.env\b/i.test(text(input.glob)) ? ALWAYS_ASK : classifyRead(input.path, cwd);
+        return classifySearch(toolName, input, cwd);
       case 'Write':
       case 'Edit':
       case 'MultiEdit':
@@ -221,8 +281,8 @@ export function createAssistantGate(deps: {
       case 'Monitor':
         return classifyShell(toolName, input, cwd);
       case 'WebFetch': {
-        const domain = readDomain(input.url);
-        return domain ? { decision: 'ask', remember: { key: `web:${domain}`, label: `Đọc trang ${domain}` } } : ALWAYS_ASK;
+        const site = readSite(input.url);
+        return site ? { decision: 'ask', remember: { key: `web:${site}`, label: `Đọc trang ${site}` } } : ALWAYS_ASK;
       }
     }
     if (toolName.startsWith(ASSISTANT_TOOL_PREFIX)) {
@@ -231,51 +291,62 @@ export function createAssistantGate(deps: {
       return name === 'trash_files' ? classifyTrash(input) : ALWAYS_ASK;
     }
     if (toolName.startsWith(CHROME_PREFIX)) {
-      return classifyChrome(toolName.slice(CHROME_PREFIX.length), input);
+      return classifyChrome(toolName.slice(CHROME_PREFIX.length), input, grants);
     }
     if (toolName.startsWith(MAIL_PREFIX)) {
       const name = toolName.slice(MAIL_PREFIX.length);
       if (FREE_MAIL_TOOL.test(name)) return FREE;
-      if (UNREMEMBERED_MAIL_TOOL.test(name)) return ALWAYS_ASK;
+      if (Object.hasOwn(REMEMBERED_MAIL_TOOLS, name)) {
+        return { decision: 'ask', remember: { key: `mail:${name}`, label: REMEMBERED_MAIL_TOOLS[name] } };
+      }
     }
-    // Remembered only for exactly this call: what else the tool can do is unknown.
-    const content = stableJson(input);
-    return { decision: 'ask', remember: { key: `tool:${toolName}:${content}`, label: `${toolName.replace(/^mcp__/, '')} ${content}` } };
+    return ALWAYS_ASK;
   };
 
   const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
   return {
     /**
-     * Called as each turn starts. A turn nobody typed must not act on its own,
-     * so what the user told it to stop asking about is asked again there.
+     * The gate for one turn. A turn nobody typed must not act on its own, so
+     * there what the user said not to ask about is asked again. Once the turn
+     * ends, whatever still runs under it counts as one of those.
      */
-    beginTurn({ automatic }: { automatic: boolean }): void {
-      grants.clear();
-      isAutomatic = automatic;
-    },
+    startTurn({ automatic }: { automatic: boolean }): Pick<AssistantRun, 'checkTool' | 'endTurn'> {
+      /** What the user allowed in the browser, for this turn only. */
+      const grants = new Set<string>();
+      let isAutomatic = automatic;
 
-    check(toolName: string, input: unknown, cwd?: string): AssistantToolVerdict {
-      const result = classify(toolName, isRecord(input) ? input : {}, cwd);
-      if (result.decision !== 'ask') {
-        return { decision: result.decision, rememberLabel: null, accept: () => {} };
-      }
+      const checkTool = (toolName: string, input: unknown, cwd?: string): AssistantToolVerdict => {
+        const result = classify(toolName, isRecord(input) ? input : {}, grants, cwd);
+        if (result.decision !== 'ask') {
+          return { decision: result.decision, rememberLabel: null, accept: () => {} };
+        }
 
-      const { remember, grants: wanted } = result;
-      const key = remember ? hashKey(remember.key) : null;
-      if (key && !isAutomatic && readRemembered().some((entry) => entry.key === key)) {
-        return { decision: 'allow', rememberLabel: null, accept: () => {} };
-      }
+        const { remember, grants: wanted } = result;
+        const key = remember ? hashKey(remember.key) : null;
+        if (key && !isAutomatic && readRemembered().some((entry) => entry.key === key)) {
+          return { decision: 'allow', rememberLabel: null, accept: () => {} };
+        }
+        const rememberLabel = remember && !isAutomatic ? remember.label : null;
+        return {
+          decision: 'ask',
+          rememberLabel,
+          accept: (isRemembered) => {
+            wanted?.forEach((grant) => grants.add(grant));
+            if (isRemembered && rememberLabel && key) {
+              const kept = readRemembered().filter((entry) => entry.key !== key);
+              kept.push({ id: randomUUID(), key, label: rememberLabel, createdAt: deps.now() });
+              deps.store.set(JSON.stringify(kept));
+            }
+          },
+        };
+      };
+
       return {
-        decision: 'ask',
-        rememberLabel: remember && !isAutomatic ? shorten(remember.label) : null,
-        accept: (isRemembered) => {
-          wanted?.forEach((grant) => grants.add(grant));
-          if (isRemembered && remember && key && !isAutomatic) {
-            const kept = readRemembered().filter((entry) => entry.key !== key);
-            kept.push({ id: randomUUID(), key, label: shorten(remember.label), createdAt: deps.now() });
-            deps.store.set(JSON.stringify(kept));
-          }
+        checkTool,
+        endTurn() {
+          isAutomatic = true;
+          grants.clear();
         },
       };
     },

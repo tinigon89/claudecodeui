@@ -107,7 +107,7 @@ const agentRoutes = createAgentModule({
 chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
 
 const assistant = createAssistantModule({ runtime: providerRuntimeService });
-providerRuntimeService.setAssistantRunFinder(assistant.findRun);
+providerRuntimeService.setAssistantSessions(assistant);
 
 createWebSocketServer(server, {
     verifyClient: {

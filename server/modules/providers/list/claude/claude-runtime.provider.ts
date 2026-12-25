@@ -520,7 +520,8 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   if (assistantRun) {
     sdkOptions.permissionMode = 'default';
     sdkOptions.allowedTools = [];
-    sdkOptions.disallowedTools = [];
+    // Left out of the server list below too, but the user's settings bring them back.
+    sdkOptions.disallowedTools = assistantRun.excludedMcpServers.map((name) => `mcp__${name}`);
     sdkOptions.systemPrompt = { ...sdkOptions.systemPrompt, append: assistantRun.systemPrompt };
     sdkOptions.settings = { ...(sdkOptions.settings || {}), autoMemoryDirectory: assistantRun.memoryDirectory };
   }
@@ -1356,7 +1357,8 @@ async function queryClaudeSDK(
   // may receive and answer; the websocket gateway withholds unmarked ones.
   const memberPromptMark = options.memberRestricted ? { memberRestricted: true } : {};
   // Set only for the assistant's own session, by the provider runtime service.
-  const assistantRun = options.assistantRun as AssistantRun | undefined;
+  // Every turn brings its own, so a turn that joins this process replaces it.
+  let assistantRun = options.assistantRun as AssistantRun | undefined;
   /** What the hook said about calls now waiting for the user, by tool use id. */
   const assistantVerdicts = new Map<string, AssistantToolVerdict>();
   // Process-map key: the app session id when the caller supplied one, else
@@ -1670,6 +1672,7 @@ async function queryClaudeSDK(
 
     try {
       await applyTurnOptions(await resolveTurnOptions(turn.options, capturedSessionId, context));
+      assistantRun = turn.options.assistantRun as AssistantRun | undefined;
       const [prompt] = await buildPromptMessages(turn.command, turn.options.images, turn.options.files, turn.options.cwd);
       // Refused only when the process is on its way out, which ends the turn below.
       pushPromptMessage({ ...prompt, priority: 'next', uuid: messageId });
@@ -1743,7 +1746,7 @@ async function queryClaudeSDK(
         hooks: [async (input: AnyRecord) => {
           let verdict: AssistantToolVerdict;
           try {
-            verdict = assistantRun.checkTool(input.tool_name, input.tool_input, input.cwd);
+            verdict = assistantRun!.checkTool(input.tool_name, input.tool_input, input.cwd);
           } catch (error) {
             // A hook that throws is skipped, which would leave the call to the allow rules.
             console.error('[Claude SDK] The assistant gate failed:', error);
@@ -1970,6 +1973,7 @@ async function queryClaudeSDK(
       // The turn is done as far as the client is concerned.
       const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
       const stillOutstanding = backgroundWork.hasOutstanding(sessionKey()!);
+      assistantRun?.endTurn();
       if (!turnCompleteSent && !abortPending) {
         turnCompleteSent = true;
         ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }));

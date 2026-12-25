@@ -190,12 +190,27 @@ test('the assistant\'s gate is added to its own runs only, and never taken from 
   const writer = { send() {} } as never;
   const gate = { systemPrompt: 'x' } as never;
   await service.run('claude', 'x', { sessionId: 'own', assistantRun: { forged: true } }, writer);
-  service.setAssistantRunFinder((options) => (options.sessionId === 'own' ? gate : null));
+  const isOwn = (sessionId: unknown) => sessionId === 'own';
+  service.setAssistantSessions({ isOwn, findRun: (options) => (isOwn(options.sessionId) ? gate : null) });
   await service.run('claude', 'x', { sessionId: 'own', assistantRun: { forged: true } }, writer);
   await service.run('claude', 'x', { sessionId: 's1', assistantRun: { forged: true } }, writer);
   assert.deepEqual(seen, [undefined, gate, undefined]);
 
-  service.setAssistantRunFinder(() => { throw new Error('not yours'); });
+  service.setAssistantSessions({ isOwn, findRun: () => { throw new Error('not yours'); } });
   await assert.rejects(service.run('claude', 'x', { sessionId: 'own' }, writer), /not yours/);
   assert.equal(seen.length, 3);
+});
+
+test('a side question about the assistant\'s conversation reads no files', async () => {
+  const seen: unknown[] = [];
+  const service = createService([createProvider('claude', createRuntime({
+    async askSideQuestion(request) { seen.push(request.withoutTools); return { status: 'done', answer: '' }; },
+  }))]);
+  service.setAssistantSessions({ isOwn: (sessionId) => sessionId === 'own', findRun: () => null });
+  const ask = (appSessionId: string) => service.askSideQuestion('claude', {
+    appSessionId, providerSessionId: null, projectPath: null, question: 'x', model: null, signal: new AbortController().signal,
+  }, { delta() {} });
+  await ask('own');
+  await ask('s1');
+  assert.deepEqual(seen, [true, undefined]);
 });

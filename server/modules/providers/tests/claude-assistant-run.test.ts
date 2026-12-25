@@ -24,14 +24,16 @@ type Decision = AssistantToolVerdict['decision'];
 
 function createAssistantRun(decide: (toolName: string) => Decision, rememberLabel: string | null = 'Chạy npm test') {
   const accepted: boolean[] = [];
+  const turns = { ended: 0 };
   const run: AssistantRun = {
+    endTurn: () => { turns.ended += 1; },
     checkTool: (toolName) => ({ decision: decide(toolName), rememberLabel, accept: (isRemembered) => { accepted.push(isRemembered); } }),
     createMcpServers: () => ({ assistant: { type: 'sdk' } }),
     excludedMcpServers: ['cloudcli-browser'],
     systemPrompt: 'Nói tiếng Việt.',
     memoryDirectory: '/ws/memory',
   };
-  return { run, accepted };
+  return { run, accepted, turns };
 }
 
 /** Starts a run and hands its SDK options to `runTest` while it is still going. */
@@ -86,7 +88,7 @@ test('no mode or tool list from the composer applies to the assistant', () => {
   });
   assert.equal(sdk.permissionMode, 'default');
   assert.deepEqual(sdk.allowedTools, []);
-  assert.deepEqual(sdk.disallowedTools, []);
+  assert.deepEqual(sdk.disallowedTools, ['mcp__cloudcli-browser']);
   assert.equal(sdk.systemPrompt.append, 'Nói tiếng Việt.');
   assert.equal(sdk.settings.autoMemoryDirectory, '/ws/memory');
 });
@@ -152,4 +154,10 @@ test('what must be asked every time says so, and "allow" for one tool opens no o
     resolveToolApproval(pending[0].requestId, { allow: false } as never);
     await second;
   });
+});
+
+test('the gate is told when the answer is complete', async () => {
+  const { run, turns } = createAssistantRun(() => 'ask');
+  await withRun({ assistantRun: run }, async () => { assert.equal(turns.ended, 0); });
+  assert.equal(turns.ended, 1);
 });

@@ -423,6 +423,8 @@ export type SideQuestionRequest = {
   question: string;
   model: string | null;     // what the client asked for
   signal: AbortSignal;
+  /** Answer from the conversation alone. Set by the runtime service for sessions whose tool calls must be asked. */
+  withoutTools?: boolean;
 };
 
 /**
@@ -2080,6 +2082,8 @@ export type AssistantToolVerdict = {
  */
 export type AssistantRun = {
   checkTool(toolName: string, input: unknown, cwd?: string): AssistantToolVerdict;
+  /** Called when the turn's answer is complete: what goes on after it is nobody's request. */
+  endTurn(): void;
   createMcpServers(): AnyRecord;
   excludedMcpServers: string[];
   systemPrompt: string;
