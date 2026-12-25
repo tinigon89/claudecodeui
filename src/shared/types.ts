@@ -1524,7 +1524,7 @@ export type AgentContext = {
 };
 
 /** Identifier of a top-level section in the settings dialog; use it whenever a tab is stored, compared or requested so deep links, the sidebar and the command palette all agree on the same set of names. */
-export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
+export type SettingsMainTab = 'agents' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'members' | 'about';
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
 export type AgentProvider = LLMProvider;
@@ -2123,3 +2123,19 @@ export type AssistantFrame =
   | { type: 'speak'; text: string; voice: string | null };
 
 // ---------------------------
+
+// ---------------------------
+
+//----------------- MEMBER ACCOUNTS ------------
+
+/** A member account as `/api/members` returns it; the settings dialog's Members tab lists and edits these. */
+export type Member = {
+  id: number;
+  username: string;
+  isActive: boolean;
+  createdAt: string;
+  /** SQLite UTC timestamp, or null when the member has never signed in. */
+  lastLogin: string | null;
+  /** Ids of the projects shared with this member. */
+  projectIds: string[];
+};

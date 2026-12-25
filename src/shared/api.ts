@@ -215,6 +215,20 @@ export const api = {
     user: () => get('/api/auth/user'),
   },
 
+  // Member accounts. Everything but `changeOwnPassword` is for the admin only.
+  members: {
+    list: () => get('/api/members'),
+    create: (username: string, password: string) => post('/api/members', { username, password }),
+    update: (memberId: number, changes: { isActive?: boolean; password?: string }) =>
+      patch(`/api/members/${memberId}`, changes),
+    remove: (memberId: number) => del(`/api/members/${memberId}`),
+    // Replaces the member's whole set of shared projects.
+    setProjects: (memberId: number, projectIds: string[]) =>
+      put(`/api/members/${memberId}/projects`, { projectIds }),
+    changeOwnPassword: (currentPassword: string, newPassword: string) =>
+      put('/api/members/me/password', { currentPassword, newPassword }),
+  },
+
   // Protected endpoints
   // config endpoint removed - no longer needed (frontend uses window.location)
   // After the projectName → projectId migration the path/query identifier is

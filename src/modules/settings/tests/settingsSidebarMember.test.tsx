@@ -34,7 +34,8 @@ beforeEach(() => {
 });
 
 test('an admin sees every settings section', () => {
-  assert.equal(desktopItems().length, 10);
+  assert.equal(desktopItems().length, 11);
+  assert.ok(desktopItems().includes('Members'));
 });
 
 test('a member sees exactly the five member sections', () => {

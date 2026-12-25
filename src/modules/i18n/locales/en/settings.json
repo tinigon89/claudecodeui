@@ -136,6 +136,7 @@
     "browser": "Browser",
     "notifications": "Notifications",
     "plugins": "Plugins",
+    "members": "Members",
     "about": "About"
   },
   "notifications": {
@@ -964,5 +965,54 @@
     "teamManagementDescription": "Multiple users, role-based access, and shared projects for your team.",
     "licensed": "Licensed under AGPL-3.0",
     "proCta": "Available with CloudCLI Pro"
+  },
+  "members": {
+    "title": "Members",
+    "description": "Member accounts can chat in the projects you share with them, and nothing else.",
+    "loading": "Loading members...",
+    "empty": "No members yet.",
+    "add": {
+      "title": "Add member",
+      "username": "Username",
+      "password": "Password",
+      "submit": "Add member"
+    },
+    "status": {
+      "active": "Active",
+      "locked": "Locked"
+    },
+    "lastLogin": "Last sign-in: {{time}}",
+    "neverSignedIn": "Never signed in",
+    "lock": "Lock",
+    "unlock": "Unlock",
+    "resetPassword": {
+      "button": "Reset password",
+      "label": "New password for {{username}}",
+      "save": "Save password",
+      "done": "Password updated"
+    },
+    "delete": {
+      "button": "Delete",
+      "title": "Delete {{username}}?",
+      "description": "They can no longer sign in. Your projects and their files are not touched.",
+      "confirm": "Delete member"
+    },
+    "projects": {
+      "title": "Shared projects",
+      "empty": "No projects to share yet.",
+      "loading": "Loading projects..."
+    },
+    "cancel": "Cancel",
+    "errors": {
+      "usernameTooShort": "Username must be at least {{count}} characters.",
+      "passwordTooShort": "Password must be at least {{count}} characters."
+    }
+  },
+  "changePassword": {
+    "section": "Account",
+    "current": "Current password",
+    "new": "New password",
+    "submit": "Change password",
+    "done": "Password changed"
   }
 }

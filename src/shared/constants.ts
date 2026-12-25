@@ -8,6 +8,7 @@ import {
   MonitorPlay,
   Palette,
   Plug,
+  Users,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 
@@ -63,6 +64,7 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   { id: 'browser', label: 'Browser', keywords: 'browser playwright chromium automation', icon: MonitorPlay },
   { id: 'notifications', label: 'Notifications', keywords: 'notifications alerts push', icon: Bell },
   { id: 'plugins', label: 'Plugins', keywords: 'plugins extensions integrations', icon: Plug },
+  { id: 'members', label: 'Members', keywords: 'members users family sharing projects accounts', icon: Users },
   { id: 'about', label: 'About', keywords: 'about version info', icon: Info },
 ];
 
@@ -71,6 +73,16 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
  * and the command palette show only these to members.
  */
 export const MEMBER_SETTINGS_TABS: readonly SettingsMainTab[] = ['appearance', 'git', 'voice', 'notifications', 'about'];
+
+// ---------------------------
+
+//----------------- ACCOUNT CREDENTIAL RULES ------------
+
+/** Shortest username the server accepts; check it before creating an account. */
+export const MIN_USERNAME_LENGTH = 3;
+
+/** Shortest password the server accepts; check it wherever a password is set. */
+export const MIN_PASSWORD_LENGTH = 6;
 
 // ---------------------------
 
