@@ -555,9 +555,8 @@ async function answerPrompt(
 test("a member cannot answer the prompt of an admin's run", async () => {
   const { resolved, frames } = await answerPrompt('member', { sessionId: A_SESSION, memberRestricted: false });
   assert.deepEqual(resolved, [], 'the request stays pending for the admin');
-  assert.equal(frames[0]?.code, 'MEMBER_FORBIDDEN');
-  // Naming no session: the client would otherwise idle the running turn.
-  assert.equal(frames[0]?.sessionId, null);
+  // A code of its own: the client does not idle the running turn on it.
+  assert.equal(frames[0]?.code, 'PERMISSION_FORBIDDEN');
 });
 
 test('a member cannot answer a prompt of an unshared session, or one nothing is waiting on', async () => {
@@ -578,4 +577,74 @@ test('an admin can answer any prompt', async () => {
     const { resolved } = await answerPrompt('admin', pending);
     assert.deepEqual(resolved, ['r1']);
   }
+});
+
+/**
+ * A turn of `senderRole` that asks for one approval, watched by the member from
+ * before the prompt (live) and from after it (subscribe: replay and pending
+ * list), and by an admin.
+ */
+async function watchPrompt(senderRole: 'admin' | 'member') {
+  const memberRestricted = senderRole === 'member';
+  const seen = { live: [] as unknown[], replayed: [] as unknown[], pending: [] as unknown[], admin: [] as unknown[] };
+  await withFixture(async (fixture) => {
+    let writer: { send: (message: unknown) => void } | null = null;
+    let finishRun = () => {};
+    let waiting: Array<{ requestId: string }> = [];
+    const runtime = {
+      ...(createRuntime([]) as object),
+      run: (_provider: string, _command: string, _options: unknown, runWriter: typeof writer) => {
+        writer = runWriter;
+        return new Promise<void>((resolve) => { finishRun = resolve; });
+      },
+      getPendingApprovalsForSession: () => waiting,
+      describePendingApproval: () => ({ sessionId: A_SESSION, memberRestricted }),
+    } as never;
+    const open = (role: 'admin' | 'member') => {
+      const socket = createFakeSocket();
+      const user = role === 'admin' ? adminUser(fixture) : memberUser(fixture);
+      handleChatConnection(socket as never, { user } as never, { runtime });
+      return socket;
+    };
+    const subscribe = async (socket: FakeSocket) => {
+      socket.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: A_SESSION }] }));
+      return waitForFrame(socket, (frame) => frame.kind === 'chat_subscribed');
+    };
+    const prompts = (socket: FakeSocket) => socket.frames
+      .filter((frame) => frame.kind === 'permission_request')
+      .map((frame) => frame.requestId);
+
+    const sender = open(senderRole);
+    sender.emit('message', JSON.stringify({ type: 'chat.send', sessionId: A_SESSION, content: 'work' }));
+    const liveMember = open('member');
+    await subscribe(liveMember);
+    const admin = open('admin');
+    await subscribe(admin);
+
+    waiting = [{ requestId: 'r1' }];
+    writer!.send({
+      kind: 'permission_request',
+      provider: 'claude',
+      requestId: 'r1',
+      ...(memberRestricted ? { memberRestricted: true } : {}),
+    });
+    const lateMember = open('member');
+    const ack = await subscribe(lateMember);
+
+    seen.live = prompts(liveMember);
+    seen.replayed = prompts(lateMember);
+    seen.pending = (ack.pendingPermissions as Array<{ requestId: string }>).map((request) => request.requestId);
+    seen.admin = prompts(admin);
+    finishRun();
+    await waitForFrame(sender, (frame) => frame.kind === 'complete');
+  });
+  return seen;
+}
+
+test("a member does not receive the prompt of an admin's run, live or on subscribe", async () => {
+  assert.deepEqual(await watchPrompt('admin'), { live: [], replayed: [], pending: [], admin: ['r1'] });
+});
+
+test("a member receives the prompts of a member's run", async () => {
+  assert.deepEqual(await watchPrompt('member'), { live: ['r1'], replayed: ['r1'], pending: ['r1'], admin: ['r1'] });
 });

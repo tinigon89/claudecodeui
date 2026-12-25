@@ -1,5 +1,7 @@
-import { WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import { projectAccess } from '@/modules/members/index.js';
+import { connectedClientUsers, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type {
+  AuthenticatedWebSocketUser,
   LLMProvider,
   NormalizedMessage,
   RealtimeClientConnection,
@@ -26,6 +28,25 @@ type ChatSessionWriterOptions = {
    */
   decorateOutboundEvent: (message: NormalizedMessage) => NormalizedMessage | null;
 };
+
+/**
+ * Whether `user` may receive and answer a permission prompt. Admins always may.
+ * A member only one of a member's run (`memberRestricted`) in a session shared
+ * with them: approving any other would act without the member limits.
+ *
+ * Used here for live prompts, and by the chat websocket service for replayed
+ * and pending prompts and for `chat.permission-response`.
+ */
+export function mayHandlePermissionPrompt(
+  user: Pick<AuthenticatedWebSocketUser, 'userId' | 'role'> | undefined,
+  sessionId: string | null | undefined,
+  memberRestricted: boolean,
+): boolean {
+  if (!projectAccess.isMember(user)) {
+    return true;
+  }
+  return memberRestricted && Boolean(sessionId) && projectAccess.canAccessSession(user, sessionId as string);
+}
 
 /**
  * Gateway writer handed to provider runtimes instead of a raw websocket writer.
@@ -166,7 +187,11 @@ export class ChatSessionWriter {
     // for a Set — the removed entry is simply not revisited.
     for (const connection of this.connections) {
       if (connection.readyState === WS_OPEN_STATE) {
-        connection.send(payload);
+        if (message.kind !== 'permission_request' || mayHandlePermissionPrompt(
+          connectedClientUsers.get(connection), message.sessionId, message.memberRestricted === true,
+        )) {
+          connection.send(payload);
+        }
       } else {
         this.connections.delete(connection);
       }

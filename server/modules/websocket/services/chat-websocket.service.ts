@@ -15,6 +15,7 @@ import {
   sideQuestionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { mayHandlePermissionPrompt } from '@/modules/websocket/services/chat-session-writer.service.js';
 import {
   connectedClients,
   connectedClientUsers,
@@ -939,8 +940,13 @@ function handleChatSubscribe(
     }
 
     // Pending approvals are tracked under the app session id inside the
-    // Claude runtime, so they can be looked up directly.
-    const pendingPermissions = dependencies.runtime.getPendingApprovalsForSession(sessionId);
+    // Claude runtime, so they can be looked up directly. A member gets only
+    // those they may answer.
+    const sessionApprovals = dependencies.runtime.getPendingApprovalsForSession(sessionId);
+    const pendingPermissions = projectAccess.isMember(user)
+      ? sessionApprovals.filter((approval) =>
+        mayAnswerApproval(user, (approval as AnyRecord).requestId, dependencies))
+      : sessionApprovals;
 
     sendJson(ws, {
       kind: 'chat_subscribed',
@@ -957,10 +963,23 @@ function handleChatSubscribe(
     // 0) would duplicate messages the history fetch already returned.
     if (isProcessing) {
       for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
-        sendJson(ws, event);
+        if (event.kind !== 'permission_request'
+          || mayHandlePermissionPrompt(user, sessionId, event.memberRestricted === true)) {
+          sendJson(ws, event);
+        }
       }
     }
   }
+}
+
+/** `mayHandlePermissionPrompt` for a request id that is still waiting. */
+function mayAnswerApproval(
+  user: AuthenticatedWebSocketUser | undefined,
+  requestId: string,
+  dependencies: ChatWebSocketDependencies,
+): boolean {
+  const origin = dependencies.runtime.describePendingApproval(requestId);
+  return mayHandlePermissionPrompt(user, origin?.sessionId, origin?.memberRestricted === true);
 }
 
 /**
@@ -970,7 +989,6 @@ function handleChatSubscribe(
  */
 function handlePermissionResponse(
   ws: WebSocket,
-  actor: RunActor,
   user: AuthenticatedWebSocketUser | undefined,
   data: AnyRecord,
   dependencies: ChatWebSocketDependencies,
@@ -979,16 +997,12 @@ function handlePermissionResponse(
     return;
   }
 
-  // A member answers only for a member's run in a shared project: an approval
-  // on any other run would act without the member limits. The request stays
-  // pending. No sessionId on the refusal, which would idle the running turn in
-  // the client.
-  if (actor.isMember) {
-    const origin = dependencies.runtime.describePendingApproval(data.requestId);
-    if (!origin?.memberRestricted || !origin.sessionId || !projectAccess.canAccessSession(user, origin.sessionId)) {
-      sendProtocolError(ws, 'MEMBER_FORBIDDEN', 'You cannot answer this permission request.');
-      return;
-    }
+  // The request stays pending for someone who may answer it. A member is not
+  // sent such a prompt, so this is a stray or hand-made frame. Its own code,
+  // because the client must not idle the running turn over it.
+  if (projectAccess.isMember(user) && !mayAnswerApproval(user, data.requestId, dependencies)) {
+    sendProtocolError(ws, 'PERMISSION_FORBIDDEN', 'You cannot answer this permission request.');
+    return;
   }
 
   dependencies.runtime.resolveToolApproval(data.requestId, {
@@ -1160,7 +1174,7 @@ export function handleChatConnection(
           handleChatSubscribe(ws, user, data, dependencies);
           return;
         case 'chat.permission-response':
-          handlePermissionResponse(ws, actor, user, data, dependencies);
+          handlePermissionResponse(ws, user, data, dependencies);
           return;
         default:
           sendProtocolError(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${messageType}".`);

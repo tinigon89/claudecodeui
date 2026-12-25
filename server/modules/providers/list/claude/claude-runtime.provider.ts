@@ -1265,6 +1265,9 @@ async function queryClaudeSDK(
   // captured from the stream for brand-new sessions).
   let capturedSessionId = providerSessionId;
   let sessionCreatedSent = false;
+  // Marks this process's `permission_request` frames as ones a project member
+  // may receive and answer; the websocket gateway withholds unmarked ones.
+  const memberPromptMark = options.memberRestricted ? { memberRestricted: true } : {};
   // Process-map key: the app session id when the caller supplied one, else
   // the provider-native id once captured (legacy/direct API callers).
   const sessionKey = () => sessionId || capturedSessionId || null;
@@ -1648,7 +1651,7 @@ async function queryClaudeSDK(
           description: request.description,
         };
         const serverLabel = request.displayName || request.serverName;
-        ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName: MCP_ELICITATION_TOOL_NAME, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+        ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName: MCP_ELICITATION_TOOL_NAME, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude', ...memberPromptMark }));
         emitNotification(notificationEvent({
           provider: 'claude',
           sessionId: sessionId || capturedSessionId || null,
@@ -1712,7 +1715,7 @@ async function queryClaudeSDK(
       }
 
       const requestId = createRequestId();
-      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude', ...memberPromptMark }));
       emitNotification(notificationEvent({
         provider: 'claude',
         sessionId: sessionId || capturedSessionId || null,

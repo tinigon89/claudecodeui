@@ -192,6 +192,10 @@ test('a refused stop request does not idle the session it was sent on', () => {
   dispatch(event({ kind: 'protocol_error', code: 'TASK_STOP_FAILED', error: 'still running' }));
   assert.deepEqual(log, []);
 
+  // Nor does a refused permission answer: the run that asked goes on.
+  dispatch(event({ kind: 'protocol_error', code: 'PERMISSION_FORBIDDEN', error: 'You cannot answer this permission request.' }));
+  assert.deepEqual(log, []);
+
   // Any other rejection still means the send never became a run.
   dispatch(event({ kind: 'protocol_error', code: 'SESSION_NOT_FOUND', error: 'gone' }));
   assert.deepEqual(log, [{ sessionId: 'viewed-session', idle: true }]);

@@ -379,11 +379,14 @@ test("a member's next turn joins the member's own held process", async () => {
 // The websocket gateway lets a member answer only the prompts of a member's run.
 test('a pending approval says whether its process runs under the member limits', async () => {
   for (const memberRestricted of [true, false]) {
-    await withHeldSession(async ({ held }) => {
+    await withHeldSession(async ({ held, first }) => {
       const canUseTool = held.options?.canUseTool as CanUseTool;
       const answer = canUseTool('Bash', { command: 'ls' });
       const [pending] = getPendingApprovalsForSession(SESSION_ID);
       const requestId = pending.requestId as string;
+      // The frame itself says so too: it is sent before the request is listed.
+      const prompt = first.sent.find((message) => message.kind === 'permission_request');
+      assert.equal(prompt?.memberRestricted === true, memberRestricted);
       assert.deepEqual(describePendingApproval(requestId), { sessionId: SESSION_ID, memberRestricted });
       resolveToolApproval(requestId, { allow: false });
       await answer;
