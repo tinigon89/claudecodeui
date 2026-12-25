@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection } from '@/modules/database/connection.js';
+import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 
@@ -105,5 +105,28 @@ test('legacy provider-keyed rows stay resolvable through both lookups', async ()
 
     assert.equal(sessionsDb.getSessionById('legacy-1')?.provider, 'opencode');
     assert.equal(sessionsDb.getSessionByProviderSessionId('legacy-1')?.session_id, 'legacy-1');
+  });
+});
+
+test('a session without a first turn still has no provider id after a restart', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('app-id-new', 'claude', '/workspace/demo', 'Not sent yet');
+    closeConnection();
+    await initializeDatabase();
+    assert.equal(sessionsDb.getSessionById('app-id-new')?.provider_session_id, null);
+  });
+});
+
+test('rows from before the mapping existed are keyed by their own id', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession('legacy', 'claude', '/workspace/demo', 'Old');
+    const db = getConnection();
+    for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql LIKE '%provider_session_id%'").all() as Array<{ name: string }>) {
+      db.exec(`DROP INDEX "${name}"`);
+    }
+    db.exec('ALTER TABLE sessions DROP COLUMN provider_session_id');
+    closeConnection();
+    await initializeDatabase();
+    assert.equal(sessionsDb.getSessionById('legacy')?.provider_session_id, 'legacy');
   });
 });
