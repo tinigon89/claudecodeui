@@ -60,6 +60,16 @@ test('what must be asked every time offers no way to remember it', () => {
   assert.deepEqual(decide.mock.calls, [['r1', { allow: true }]]);
 });
 
+test('the assistant can be told what to do instead when it is denied', () => {
+  const { container, getByText, decide } = renderRequest([]);
+  fireEvent.change(container.querySelector('input')!, { target: { value: 'chỉ xem thôi' } });
+  fireEvent.click(getByText('Deny'));
+  assert.equal(decide.mock.calls.length, 1);
+  const [, decision] = decide.mock.calls[0] as unknown as [string, { allow: boolean; message: string }];
+  assert.equal(decision.allow, false);
+  assert.match(decision.message, /chỉ xem thôi/);
+});
+
 test('a fixed mode ignores the last one picked elsewhere, and does not become it', async () => {
   localStorage.setItem('permissionMode-last-claude', 'bypassPermissions');
   const selectedSession = { id: 'own', __provider: 'claude' as const };
