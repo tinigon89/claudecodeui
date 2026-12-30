@@ -31,9 +31,9 @@ const { useChatProviderState } = await import('@/modules/chat/hooks/useChatProvi
 
 beforeEach(() => localStorage.clear());
 
-const renderRequest = (always: string[]) => {
+const renderRequest = (always: string[], canPause = false) => {
   const request: PendingPermissionRequest = {
-    requestId: 'r1', toolName: 'Bash', input: { command: 'npm test' }, context: { always },
+    requestId: 'r1', toolName: 'Bash', input: { command: 'npm test' }, context: { always, canPause },
   };
   const decide = vi.fn();
   const grant = vi.fn(() => ({ success: true }));
@@ -79,4 +79,12 @@ test('a fixed mode ignores the last one picked elsewhere, and does not become it
   act(() => result.current.selectPermissionMode('bypassPermissions'));
   assert.equal(result.current.permissionMode, 'default');
   assert.equal(localStorage.getItem('permissionMode-last-claude'), 'bypassPermissions');
+});
+
+test('one press allows a request and everything harmless for half an hour, where that is possible', () => {
+  const { getByText, decide, unmount } = renderRequest([], true);
+  fireEvent.click(getByText(/30 min/));
+  assert.deepEqual(decide.mock.calls, [['r1', { allow: true, rememberEntry: 'pause' }]]);
+  unmount();
+  assert.equal(renderRequest([]).queryByText(/30 min/), null);
 });

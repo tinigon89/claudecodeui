@@ -43,6 +43,9 @@ function createWorld(t: TestContext) {
     gate: {
       listRemembered: () => (chatCalls.includes('forget r1') ? [] : [{ id: 'r1', label: 'Chạy npm test', createdAt: 1 }]),
       forget: (id) => { chatCalls.push(`forget ${id}`); },
+      pause: () => { chatCalls.push('pause'); },
+      resume: () => { chatCalls.push('resume'); },
+      readPausedUntil: () => (chatCalls.at(-1) === 'pause' ? 99 : null),
     },
     snapshot: () => ({
       running: [...running],
@@ -462,4 +465,13 @@ test('work the assistant handed out goes on the board, and the assistant reports
   tick(10_000);
   assert.deepEqual(board().finished.map((item) => item.summary), ['Đã sửa.']);
   assert.deepEqual(spoken(), []);
+});
+
+test('questions can be paused and brought back', (t) => {
+  const { service, connect, state } = createWorld(t);
+  connect('c1');
+  service.receive('c1', { type: 'pause-asking' });
+  assert.equal(state().askPausedUntil, 99);
+  service.receive('c1', { type: 'resume-asking' });
+  assert.equal(state().askPausedUntil, null);
 });

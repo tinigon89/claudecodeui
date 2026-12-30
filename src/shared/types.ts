@@ -2118,6 +2118,8 @@ export type AssistantState = {
   /** The conversation with the assistant; null until the user first opens it. */
   chat: AssistantChat | null;
   remembered: AssistantRemembered[];
+  /** Until when (server time) the user wants no questions; null or absent otherwise. */
+  askPausedUntil?: number | null;
 };
 
 /** Where the user talks to the assistant: an ordinary Claude session in the assistant's own folder. */

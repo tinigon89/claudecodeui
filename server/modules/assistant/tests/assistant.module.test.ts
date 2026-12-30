@@ -22,12 +22,15 @@ async function withModule(runTest: (world: {
   assistant: ReturnType<typeof createAssistantModule>;
 }) => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
+  // Set when the tests run from a chat of a CloudCLI that has it, and then it names the owner's real folder.
+  const previousWorkspace = process.env.ASSISTANT_WORKSPACE;
   const directory = await mkdtemp(path.join(os.tmpdir(), 'assistant-module-'));
   await mkdir(path.join(directory, '.claude', 'sessions'), { recursive: true });
   const realHomedir = os.homedir;
   (os as unknown as { homedir: () => string }).homedir = () => directory;
   closeConnection();
   process.env.DATABASE_PATH = path.join(directory, 'auth.db');
+  process.env.ASSISTANT_WORKSPACE = path.join(directory, 'workspace');
   await initializeDatabase();
 
   const projectPath = path.join(realHomedir(), 'assistant-module-project');
@@ -71,6 +74,8 @@ async function withModule(runTest: (world: {
     chatRunRegistry.clearAll();
     closeConnection();
     (os as unknown as { homedir: () => string }).homedir = realHomedir;
+    if (previousWorkspace === undefined) delete process.env.ASSISTANT_WORKSPACE;
+    else process.env.ASSISTANT_WORKSPACE = previousWorkspace;
     if (previousDatabasePath === undefined) delete process.env.DATABASE_PATH;
     else process.env.DATABASE_PATH = previousDatabasePath;
     await rm(directory, { recursive: true, force: true });

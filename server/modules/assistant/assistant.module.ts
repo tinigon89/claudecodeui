@@ -265,6 +265,21 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
         service.handleMonitorChange();
       },
     },
+    onPause() {
+      const until = gate.readPausedUntil();
+      const { sessionId } = chat.current() ?? {};
+      // Calls made together wait together; one answer is meant for all of them.
+      for (const request of sessionId ? deps.runtime.getPendingApprovalsForSession(sessionId) as AnyRecord[] : []) {
+        if (request.context?.canPause === true) {
+          deps.runtime.resolveToolApproval(String(request.requestId), { allow: true });
+        }
+      }
+      service.handleMonitorChange();
+      if (until !== null) {
+        // The page must not go on saying so once it is over.
+        setTimeout(() => service.handleMonitorChange(), until - Date.now() + 1000).unref();
+      }
+    },
     now: Date.now,
   });
 

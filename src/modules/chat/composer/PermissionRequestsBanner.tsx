@@ -74,6 +74,7 @@ function ToolPermissionRequest({
   const patterns = readContextPatterns(request.context, 'patterns');
   const requestedPatterns = patterns ?? [];
   const isAssistantRequest = alwaysPatterns !== null && patterns === null;
+  const canPause = isAssistantRequest && (request.context as { canPause?: unknown }).canPause === true;
   const permissionEntry = alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
   const settings = getClaudeSettings();
   const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
@@ -200,6 +201,14 @@ function ToolPermissionRequest({
             disabled={!permissionEntry}
           >
             {rememberLabel}
+          </ConfirmationAction>
+        )}
+        {canPause && (
+          <ConfirmationAction
+            variant="outline"
+            onClick={() => handlePermissionDecision(request.requestId, { allow: true, rememberEntry: 'pause' })}
+          >
+            {t('chat:agentPrompts.pauseAsking', { defaultValue: 'Allow, and don’t ask for 30 min' })}
           </ConfirmationAction>
         )}
         <ConfirmationAction

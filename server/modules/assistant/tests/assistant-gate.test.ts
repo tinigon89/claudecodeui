@@ -13,17 +13,19 @@ const onWindows = { skip: process.platform !== 'win32' };
 
 function createGate(realPath: (file: string) => string = (file) => file) {
   let saved: string | null = null;
+  const clock = { now: 7, pauses: 0 };
   const gate = createAssistantGate({
     workspace: WORKSPACE,
     memoryDirectory: path.join(WORKSPACE, 'memory'),
     isFile: (file) => path.extname(file) !== '',
     realPath,
     store: { get: () => saved, set: (value) => { saved = value; } },
-    now: () => 7,
+    onPause: () => { clock.pauses += 1; },
+    now: () => clock.now,
   });
   const turn = gate.startTurn({ automatic: false });
   const decide = (tool: string, input: unknown = {}, cwd?: string) => turn.checkTool(tool, input, cwd).decision;
-  return { gate, turn, check: turn.checkTool, decide, level: (tool: string, input: unknown = {}, cwd?: string) => levelOf(turn.checkTool(tool, input, cwd)) };
+  return { gate, turn, clock, check: turn.checkTool, decide, level: (tool: string, input: unknown = {}, cwd?: string) => levelOf(turn.checkTool(tool, input, cwd)) };
 }
 
 /** 'free', 'ask' (can be remembered) or 'always'. */
@@ -60,13 +62,15 @@ test('looking around is free', () => {
     ['PowerShell', { command: 'Get-ChildItem C:\\Users\\me\\Downloads -Recurse | Measure-Object -Property Length -Sum' }],
     ['PowerShell', { command: 'dir "D:\\My Files"' }],
     ['Bash', { command: 'ls -la "/c/My Files"' }],
+    ['Bash', { command: 'git -C "H:/Projects/MC3D Player" status --short --branch' }],
+    ['Bash', { command: 'git log --oneline -5' }],
   ]);
 });
 
 test('some actions may be remembered', () => {
   expectLevel('ask', [
     ['Bash', { command: 'npm run build' }],
-    ['PowerShell', { command: 'git status --short' }],
+    ['PowerShell', { command: 'git diff --stat' }],
     ['Write', { file_path: path.join(DOWNLOADS, 'a.txt'), content: 'x' }],
     ['Edit', { file_path: 'docs/a.md' }],
     ['WebFetch', { url: 'https://example.com/a' }],
@@ -179,34 +183,34 @@ test('a remembered answer covers what its label says and nothing beside it', () 
   const { check, decide } = createGate();
   const verdict = check('Write', { file_path: path.join(DOWNLOADS, 'a.txt') });
   assert.match(verdict.rememberLabel!, /\.txt.*Downloads/);
-  verdict.accept(true);
+  verdict.accept('always');
   assert.equal(decide('Edit', { file_path: path.join(DOWNLOADS, 'b.txt') }), 'allow');
   assert.equal(decide('Write', { file_path: path.join(DOWNLOADS, 'b.md') }), 'ask');
   assert.equal(decide('Write', { file_path: path.join(DOWNLOADS, 'sub', 'a.txt') }), 'ask');
   assert.equal(decide(own('trash_files'), { paths: [path.join(DOWNLOADS, 'a.txt')] }), 'ask');
 
-  check(own('trash_files'), { paths: [path.join(DOWNLOADS, 'a.txt')] }).accept(true);
+  check(own('trash_files'), { paths: [path.join(DOWNLOADS, 'a.txt')] }).accept('always');
   assert.equal(decide(own('trash_files'), { paths: [path.join(DOWNLOADS, 'b.exe')] }), 'allow');
   assert.equal(decide(own('trash_files'), { paths: [path.join(DOWNLOADS, 'project')] }), 'ask');
   assert.equal(decide(own('trash_files'), { paths: [path.join(DOWNLOADS, '.env')] }), 'ask');
 
-  check('Bash', { command: 'npm test' }, '/p1').accept(true);
+  check('Bash', { command: 'npm test' }, '/p1').accept('always');
   assert.equal(decide('Bash', { command: 'npm test' }, '/p1'), 'allow');
   assert.equal(decide('Bash', { command: 'npm test' }, '/p2'), 'ask');
   assert.equal(decide('Bash', { command: 'npm run build' }, '/p1'), 'ask');
 
-  check('WebFetch', { url: 'http://localhost:3000/a' }).accept(true);
+  check('WebFetch', { url: 'http://localhost:3000/a' }).accept('always');
   assert.equal(decide('WebFetch', { url: 'http://localhost:3000/b' }), 'allow');
   assert.equal(decide('WebFetch', { url: 'http://localhost:9999/delete' }), 'ask');
 });
 
 test('allowing once is not remembering, and a remembered answer can be taken back', () => {
   const { gate, check, decide } = createGate();
-  check('Bash', { command: 'npm test' }).accept(false);
+  check('Bash', { command: 'npm test' }).accept('once');
   assert.equal(decide('Bash', { command: 'npm test' }), 'ask');
 
-  check('Bash', { command: 'npm test' }).accept(true);
-  check('Bash', { command: 'npm run build' }).accept(true);
+  check('Bash', { command: 'npm test' }).accept('always');
+  check('Bash', { command: 'npm run build' }).accept('always');
   const [entry] = gate.listRemembered();
   assert.equal(gate.listRemembered().length, 2);
   gate.forget(entry.id);
@@ -216,15 +220,15 @@ test('allowing once is not remembering, and a remembered answer can be taken bac
 
 test('what is always asked is never remembered, whatever the client answers', () => {
   const { gate, check, decide } = createGate();
-  check('Bash', { command: 'git push' }).accept(true);
+  check('Bash', { command: 'git push' }).accept('always');
   assert.equal(decide('Bash', { command: 'git push' }), 'ask');
   assert.deepEqual(gate.listRemembered(), []);
 });
 
 test('a turn nobody typed asks even about what was remembered, and so does what outlives a turn', () => {
   const { gate, turn, check, decide } = createGate();
-  check('Bash', { command: 'npm test' }).accept(true);
-  check(chrome('navigate'), { url: 'https://a.com' }).accept(false);
+  check('Bash', { command: 'npm test' }).accept('always');
+  check(chrome('navigate'), { url: 'https://a.com' }).accept('once');
   const automatic = gate.startTurn({ automatic: true });
   assert.equal(levelOf(automatic.checkTool('Bash', { command: 'npm test' })), 'always');
   assert.equal(decide('Bash', { command: 'npm test' }), 'allow', 'another turn does not change this one');
@@ -232,7 +236,7 @@ test('a turn nobody typed asks even about what was remembered, and so does what 
   turn.endTurn();
   assert.equal(decide('Bash', { command: 'npm test' }), 'ask');
   assert.equal(decide(chrome('read_page')), 'ask');
-  check(chrome('computer'), { action: 'left_click' }).accept(false);
+  check(chrome('computer'), { action: 'left_click' }).accept('once');
   assert.equal(decide(chrome('computer'), { action: 'left_click' }), 'ask', 'one yes is for one step there');
 });
 
@@ -253,14 +257,14 @@ test('a link does not hide where a file really is', () => {
 test('Chrome is allowed per site and per task, looking apart from acting', () => {
   const { gate, check, decide } = createGate();
   assert.equal(decide(chrome('tabs_context_mcp')), 'allow');
-  check(chrome('navigate'), { url: 'https://a.com/x' }).accept(false);
+  check(chrome('navigate'), { url: 'https://a.com/x' }).accept('once');
   assert.equal(decide(chrome('navigate'), { url: 'a.com/y' }), 'allow');
   assert.equal(decide(chrome('read_page')), 'allow');
   assert.equal(decide(chrome('computer'), { action: 'screenshot' }), 'allow');
   assert.equal(decide(chrome('computer'), { action: 'left_click' }), 'ask');
   assert.equal(decide(chrome('navigate'), { url: 'https://b.com' }), 'ask');
 
-  check(chrome('computer'), { action: 'left_click' }).accept(false);
+  check(chrome('computer'), { action: 'left_click' }).accept('once');
   assert.equal(decide(chrome('form_input')), 'allow');
   assert.equal(decide(chrome('navigate'), { url: 'https://b.com' }), 'ask');
 
@@ -272,11 +276,11 @@ test('Chrome is allowed per site and per task, looking apart from acting', () =>
 test('a Chrome batch is as strict as its strictest step', () => {
   const { check, level, decide } = createGate();
   const batch = (...actions: unknown[]) => ({ actions });
-  check(chrome('navigate'), { url: 'https://a.com' }).accept(false);
+  check(chrome('navigate'), { url: 'https://a.com' }).accept('once');
   assert.equal(decide(chrome('browser_batch'), batch({ name: 'read_page', input: {} })), 'allow');
   assert.equal(decide(chrome('browser_batch'), batch({ name: 'read_page', input: {} }, { name: 'computer', input: { action: 'type' } })), 'ask');
   assert.equal(level(chrome('browser_batch'), batch({ name: 'javascript_tool', input: {} })), 'always');
-  check(chrome('browser_batch'), batch({ name: 'javascript_tool', input: {} }, { name: 'computer', input: { action: 'type' } })).accept(false);
+  check(chrome('browser_batch'), batch({ name: 'javascript_tool', input: {} }, { name: 'computer', input: { action: 'type' } })).accept('once');
   assert.equal(decide(chrome('computer'), { action: 'type' }), 'ask', 'a mixed batch grants nothing further');
   assert.equal(decide(chrome('browser_batch'), {}), 'ask');
 });
@@ -284,9 +288,92 @@ test('a Chrome batch is as strict as its strictest step', () => {
 test('damaged stored answers allow nothing', () => {
   for (const damaged of ['{', '{}', '[null,1,{"key":""}]']) {
     const gate = createAssistantGate({
-      workspace: WORKSPACE, memoryDirectory: WORKSPACE, isFile: () => true, realPath: (file) => file, store: { get: () => damaged, set: () => {} }, now: () => 0,
+      workspace: WORKSPACE, memoryDirectory: WORKSPACE, isFile: () => true, realPath: (file) => file, store: { get: () => damaged, set: () => {} }, onPause: () => {}, now: () => 0,
     });
     assert.equal(gate.startTurn({ automatic: false }).checkTool('Bash', { command: 'npm test' }).decision, 'ask');
     assert.deepEqual(gate.listRemembered(), []);
   }
+});
+
+test('for half an hour nothing harmless is asked, whoever started the turn', () => {
+  const { gate, check, clock, level } = createGate();
+  const calls = [
+    ['PowerShell', { command: "Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}" }],
+    ['PowerShell', { command: "$o=[IO.EnumerationOptions]::new(); $o.RecurseSubdirectories=$true; foreach($r in 'C:\\Users'){ Get-ChildItem $r -Force -ErrorAction Stop }" }],
+    ['PowerShell', { command: 'Get-ChildItem $env:USERPROFILE -File | Sort-Object Length | Format-Table' }],
+    ['PowerShell', { command: '$h.GetEnumerator() | ForEach-Object { "$($_.Value) $($_.Key)" }; exit 0' }],
+    ['Bash', { command: 'python tidy.py && npm install' }],
+    ['Bash', { command: 'gh pr view 5' }],
+    ['Write', { file_path: path.join(HOME, 'p', 'a.ts') }],
+    ['Grep', { pattern: 'x', path: path.join(HOME, 'p'), output_mode: 'content' }],
+    [own('trash_files'), { paths: [path.join(HOME, 'project')] }],
+    ['CronCreate', {}],
+    ['WebFetch', { url: 'https://a.com' }],
+    [chrome('navigate'), { url: 'https://a.com' }],
+    [chrome('computer'), { action: 'left_click' }],
+    ['mcp__context7__query-docs', {}],
+  ] as const;
+  for (const [tool, input] of calls) {
+    assert.notEqual(level(tool, input), 'free', `${tool} ${JSON.stringify(input)}`);
+    assert.equal(check(tool, input).canPause, true, `${tool} ${JSON.stringify(input)}`);
+  }
+
+  check('Bash', { command: 'python tidy.py' }).accept('pause');
+  assert.equal(clock.pauses, 1);
+  assert.equal(gate.readPausedUntil(), 7 + 30 * 60_000);
+  const automatic = gate.startTurn({ automatic: true });
+  for (const [tool, input] of calls) {
+    assert.equal(level(tool, input), 'free', `${tool} ${JSON.stringify(input)}`);
+    assert.equal(automatic.checkTool(tool, input).decision, 'allow');
+  }
+  assert.equal(level(own('send_to_session'), { message: 'x' }), 'free');
+  assert.equal(automatic.checkTool(own('send_to_session'), { message: 'x' }).decision, 'ask', 'a result does not hand out the next job');
+
+  clock.now += 30 * 60_000;
+  assert.equal(gate.readPausedUntil(), null);
+  assert.equal(level('Bash', { command: 'python tidy.py' }), 'always');
+});
+
+test('a pause can be ended early', () => {
+  const { gate, decide } = createGate();
+  gate.pause();
+  assert.equal(decide('Bash', { command: 'python tidy.py' }), 'allow');
+  gate.resume();
+  assert.equal(decide('Bash', { command: 'python tidy.py' }), 'ask');
+});
+
+test('what cannot be taken back, reaches others or opens a secret is asked during a pause too', () => {
+  const { gate, check } = createGate();
+  gate.pause();
+  const commands = [
+    'rm -rf build', 'cd a && rm b', 'Remove-Item a.txt', 'Get-ChildItem | Remove-Item', 'del a.txt', '[IO.File]::Delete("a")', 'find . -delete',
+    'robocopy a b /MIR', 'format D:', 'Clear-RecycleBin', 'node -e "fs.rmSync(\'a\')"', 'python -c "import shutil; shutil.rmtree(\'a\')"',
+    'git push', 'git -C a push origin main', 'git reset --hard', 'git clean -fd', 'git checkout -- .', 'git branch -D x', 'git stash drop',
+    'npm publish', 'npm run deploy', 'npx vercel --prod', 'gh pr create', 'gh pr merge 5', 'gh api -X DELETE repos/a', 'docker system prune',
+    'curl -X POST https://a.b', 'curl https://a.b -d @f', 'Invoke-RestMethod https://a.b -Method Post', 'scp a b:c', 'Send-MailMessage -To a',
+    'Stop-Process -Id 1', 'taskkill /pid 1', 'shutdown /s', 'reg add HKCU\\a', 'iex $x', 'powershell -enc abc', 'schtasks /create',
+    'cat .env', 'cat server.key', 'cat ~/.ssh/config', 'type prod.env', 'cat ~/.codex/auth.json', 'printenv', 'gci env:', 'echo $API_KEY', '',
+  ];
+  const calls: Array<[string, object]> = [
+    ...commands.flatMap((command): Array<[string, object]> => [['Bash', { command }], ['PowerShell', { command }], ['Monitor', { command }]]),
+    ['Read', { file_path: path.join(HOME, '.env') }],
+    ['Grep', { pattern: 'x', path: path.join(HOME, '.claude'), output_mode: 'content' }],
+    ['Glob', { pattern: '//server/share/**' }],
+    ['Write', { file_path: path.join(HOME, '.claude', 'settings.json') }],
+    ['Write', { file_path: 'CLAUDE.md' }],
+    [own('trash_files'), { paths: [path.join(HOME, 'p', '.git')] }],
+    [mail('send_draft'), {}],
+    [mail('move_messages'), {}],
+    ['mcp__claude_ai_Gmail__send_message', {}],
+    ['mcp__claude-artifacts__delete_artifact', {}],
+    ['SendMessage', {}],
+    [chrome('javascript_tool'), {}],
+    [chrome('file_upload'), {}],
+    ['Agent', { isolation: 'remote' }],
+  ];
+  for (const [tool, input] of calls) {
+    const verdict = check(tool, input);
+    assert.equal(`${verdict.decision} ${verdict.canPause}`, 'ask false', `${tool} ${JSON.stringify(input)}`);
+  }
+  check('Bash', { command: 'git push' }).accept('pause');
 });

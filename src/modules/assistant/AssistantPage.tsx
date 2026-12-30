@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import AssistantCallBar from '@/modules/assistant/AssistantCallBar';
 import AssistantDevicePanel from '@/modules/assistant/AssistantDevicePanel';
+import AssistantPauseBar from '@/modules/assistant/AssistantPauseBar';
 import AssistantRememberedPanel from '@/modules/assistant/AssistantRememberedPanel';
 import { useAssistant } from '@/modules/assistant/context/AssistantProvider';
 import { useAssistantCall } from '@/modules/assistant/hooks/useAssistantCall';
@@ -245,6 +246,7 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
       </header>
 
       <AssistantCallBar call={call} />
+      <AssistantPauseBar />
 
       <div role="status">
         {!connected && (

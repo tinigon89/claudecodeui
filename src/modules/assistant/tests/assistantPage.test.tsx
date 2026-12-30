@@ -25,6 +25,8 @@ const actions = {
   startCall: vi.fn(),
   endCall: vi.fn(),
   speakHere: vi.fn(),
+  pauseAsking: vi.fn(),
+  resumeAsking: vi.fn(),
   stopSpeaking: vi.fn(),
 };
 let assistant: Record<string, unknown>;
@@ -351,4 +353,16 @@ test('a call without a microphone says what is wrong', async () => {
   await act(async () => press('Gọi trợ lý'));
   assert.match(screen.getByRole('alert').textContent ?? '', /HTTPS/);
   assert.ok(screen.queryByRole('button', { name: 'Gọi trợ lý' }) !== null);
+});
+
+test('questions can be paused from the board, and the page says so while they are', () => {
+  const { view } = show();
+  press('Không hỏi trong 30 phút');
+  assert.equal(actions.pauseAsking.mock.calls.length, 1);
+  view.unmount();
+  show({ askPausedUntil: Date.now() + 12 * 60_000 - 1000 });
+  assert.ok(isShown('Trợ lý tự làm, không hỏi · còn 12 phút'));
+  assert.equal(screen.queryByRole('button', { name: 'Không hỏi trong 30 phút' }) === null, true);
+  press('Hỏi lại ngay');
+  assert.equal(actions.resumeAsking.mock.calls.length, 1);
 });

@@ -2055,6 +2055,8 @@ export type AssistantState = {
   /** The conversation with the assistant; null until the user first opens it. */
   chat: AssistantChat | null;
   remembered: AssistantRemembered[];
+  /** Until when (server time) the user wants no questions; null otherwise. */
+  askPausedUntil: number | null;
 };
 
 /** Where the user talks to the assistant: an ordinary Claude session in the assistant's own folder. */
@@ -2066,12 +2068,14 @@ export type AssistantRemembered = { id: string; label: string; createdAt: number
 /**
  * What the assistant's gate says about one tool call. `default` leaves it to
  * Claude Code, for tools that are a question themselves. Call `accept` when the
- * user allowed an `ask`; `rememberLabel` is null when it must be asked every time.
+ * user allowed an `ask`; `rememberLabel` is null when it must be asked every
+ * time, and `canPause` is false when it is asked even during a pause.
  */
 export type AssistantToolVerdict = {
   decision: 'allow' | 'ask' | 'default';
   rememberLabel: string | null;
-  accept(isRemembered: boolean): void;
+  canPause: boolean;
+  accept(answer: 'once' | 'always' | 'pause'): void;
 };
 
 /**
@@ -2130,7 +2134,10 @@ export type AssistantCommand =
   /** The user talks hands-free on this tab: answers are kept short and all of them are read out there. */
   | { type: 'start-call' }
   | { type: 'end-call' }
-  | { type: 'forget-remembered'; id: string };
+  | { type: 'forget-remembered'; id: string }
+  /** No questions for half an hour, except about what cannot be taken back. */
+  | { type: 'pause-asking' }
+  | { type: 'resume-asking' };
 
 /** A server message on `/assistant-ws`. `speak` goes only to tabs that must say it. */
 export type AssistantFrame =

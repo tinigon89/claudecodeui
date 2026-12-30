@@ -3,13 +3,21 @@ import path from 'node:path';
 
 import type { AnyRecord, AssistantRemembered, AssistantRun, AssistantToolVerdict } from '@/shared/types.js';
 
-/** What one tool call comes to. `remember` is null for what must be asked every time. */
+/**
+ * What one tool call comes to. `remember` is null for what is asked each time.
+ * `isGrave` is asked even while the user wants no questions: it cannot be taken
+ * back, reaches other people, or opens a secret.
+ */
 type Classified =
   | { decision: 'allow' | 'default' }
-  | { decision: 'ask'; remember: { key: string; label: string } | null; grants?: string[] };
+  | { decision: 'ask'; remember: { key: string; label: string } | null; isGrave?: true; grants?: string[] };
 
 const FREE: Classified = { decision: 'allow' };
-const ALWAYS_ASK: Classified = { decision: 'ask', remember: null };
+const ASK_EACH_TIME: Classified = { decision: 'ask', remember: null };
+const ALWAYS_ASK: Classified = { decision: 'ask', remember: null, isGrave: true };
+
+/** How long the user can go without questions. */
+const PAUSE_MS = 30 * 60_000;
 
 /** The assistant's own tools, as the CLI names them. */
 const ASSISTANT_TOOL_PREFIX = 'mcp__assistant__';
@@ -68,6 +76,39 @@ const ROUTINE_COMMANDS = [
   /^flutter (test|analyze|doctor|build (apk|windows|web)( --(debug|release))?)$/,
   /^(pytest|docker ps|docker compose ps|adb devices)$/,
 ];
+
+/** Tells what is in a repository and changes nothing, in any of them. */
+const REPOSITORY_QUESTION = /^git( -C ("[^"]+"|'[^']+'|[^\s"']+))? (status|log|branch)( -s| --short| --branch| -b| --oneline| --porcelain| -\d+)*$/;
+
+/**
+ * Commands asked even while the user wants no questions. A list like this always
+ * misses something, which is why it decides nothing at any other time.
+ */
+const GRAVE_COMMANDS = [
+  // Deletes or overwrites for good.
+  /(^|[\s;|&({"'`])(rm|rmdir|rd|del|erase|ri|unlink|shred|truncate|dd|mkfs\S*|diskpart|cipher)(\.exe)?\s/i,
+  /\bformat(\.com)?\s+[a-z]:/i,
+  /\b(remove|clear|uninstall|reset)-(?!host\b)[a-z]+/i,
+  /\bdelete\b|\.delete[a-z]*\(|removedirectory|\s-delete\b|\/(mir|purge)\b|--(delete|force|hard|prune)\b/i,
+  /\bgit\b.*\s(push|reset|clean|restore|rebase|filter-branch|gc|reflog|stash\s+(drop|clear)|checkout\s+(--|\.)|branch\s+.*-[a-z]*d)/i,
+  /\bdocker\b.*\s(rm|rmi|prune|push|down|kill)\b/i,
+  // Sends, publishes or changes something elsewhere.
+  /\b(deploy|publish|upload|vercel|netlify|kubectl|terraform|ansible\S*|aws|gcloud|az|scp|sftp|rsync|ssh|ftp|nc|ncat|telnet)\b/i,
+  /\bgh\s+(?!(pr|issue|run|release|repo|workflow)\s+(list|view|status|diff|checks)\b)/i,
+  /\b(send|publish)-[a-z]+/i,
+  /\b(curl|wget|irm|iwr|invoke-restmethod|invoke-webrequest)\b.*\s(-X|-d|-F|-T|--data\S*|--form\S*|--request|--upload\S*|--post\S*|--json|-method|-body|-infile|-form)\b/i,
+  /webclient|httpclient|sockets?\.|smtpclient/i,
+  // Changes the computer, or hides what runs.
+  /\b(stop|restart|suspend|disable|enable)-[a-z]+|\b(kill|pkill|taskkill|shutdown|logoff|bcdedit|schtasks|netsh|icacls|takeown|sc(\.exe)?\s+(stop|delete|config|create))\b/i,
+  /\breg(\.exe)?\s+(add|delete|import|restore)|\b(set|new|rename)-item(property)?\b.*\b(hk[a-z]{2}|registry)/i,
+  /invoke-expression|\biex\b|encodedcommand|\b(powershell|pwsh)\b.*\s-e(nc?)?\s|frombase64string|set-executionpolicy|start-process.*runas/i,
+  // The same from inside a script given on the command line.
+  /unlink|rmsync|rmtree|os\.remove|shutil\.move|fs\.rm/i,
+];
+/** A sign-in, a key, or a file that says what Claude, git or this app may do. */
+const SECRET_MENTION = /(^|[\s"'`=\\/])\.(env|ssh|aws|gnupg|azure|kube|docker|config|claude|codex|cloudcli|credentials|git-credentials|npmrc|netrc|pypirc|git[\\/])|secret|credential|passw|token|api[-_]?key|private[-_]?key|auth\.(json|db)|id_(rsa|dsa|ecdsa|ed25519)|(?<!\$[\w.]*)\.(env|pem|key|pfx|p12|ppk|kdbx)\b|login data|\bprintenv\b|(?<!\$)\benv:|^env$|getenvironmentvariables/i;
+/** Reads on another service. Any other name may change or send something there. */
+const READING_TOOL_NAME = /(^|_)(get|list|read|search|query|find|fetch|resolve|describe|view|show|status)(_|-|$)/i;
 
 const isRecord = (value: unknown): value is AnyRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -131,6 +172,8 @@ export function createAssistantGate(deps: {
   /** Where links on the way lead; for a file still to be made, where it will be. */
   realPath(file: string): string;
   store: { get(): string | null; set(value: string): void };
+  /** Questions already on the screen may no longer need an answer. */
+  onPause(): void;
   now(): number;
 }) {
   const readRemembered = (): Array<AssistantRemembered & { key: string }> => {
@@ -166,15 +209,18 @@ export function createAssistantGate(deps: {
 
   const classifySearch = (toolName: string, input: AnyRecord, cwd?: string): Classified => {
     if (toolName === 'Glob' && /^[\\/~]|:|\.\./.test(text(input.pattern))) {
-      return ALWAYS_ASK;
+      return /^([\\/]{2}|~)/.test(text(input.pattern)) ? ALWAYS_ASK : ASK_EACH_TIME;
     }
     if (input.path === undefined && input.output_mode !== 'content') {
       return FREE;
     }
     // Printing lines out of a whole folder prints those of any secret in it.
     if (toolName === 'Grep' && input.output_mode === 'content') {
-      const file = resolvePath(input.path, cwd);
-      return file && deps.isFile(file) ? classifyRead(file) : ALWAYS_ASK;
+      const target = resolvePath(input.path ?? '.', cwd);
+      if (!target || isSecret(target)) {
+        return ALWAYS_ASK;
+      }
+      return input.path !== undefined && deps.isFile(target) ? FREE : ASK_EACH_TIME;
     }
     return classifyRead(input.path, cwd);
   };
@@ -188,8 +234,11 @@ export function createAssistantGate(deps: {
       return FREE;
     }
     const extension = path.extname(file).toLowerCase();
-    if (isProtected(file) || !DOCUMENT_EXTENSION.test(extension)) {
+    if (isProtected(file)) {
       return ALWAYS_ASK;
+    }
+    if (!DOCUMENT_EXTENSION.test(extension)) {
+      return ASK_EACH_TIME;
     }
     const folder = path.dirname(file);
     return {
@@ -200,14 +249,20 @@ export function createAssistantGate(deps: {
 
   const classifyShell = (toolName: string, input: AnyRecord, cwd?: string): Classified => {
     const command = text(input.command).trim();
-    if (toolName === 'Monitor') {
-      return ALWAYS_ASK;
-    }
     if (isListingCommand(command)) {
       return FREE;
     }
-    if (!ROUTINE_COMMANDS.some((routine) => routine.test(command))) {
+    if (!command || SECRET_MENTION.test(command) || GRAVE_COMMANDS.some((grave) => grave.test(command))) {
       return ALWAYS_ASK;
+    }
+    if (toolName === 'Monitor') {
+      return ASK_EACH_TIME;
+    }
+    if (REPOSITORY_QUESTION.test(command) && !/[$`\r\n]|["'\s=][\\/]{2}/.test(command)) {
+      return FREE;
+    }
+    if (!ROUTINE_COMMANDS.some((routine) => routine.test(command))) {
+      return ASK_EACH_TIME;
     }
     const folder = cwd || deps.workspace;
     return { decision: 'ask', remember: { key: `shell:${toolName}:${samePath(folder)}:${command}`, label: `Chạy "${command}" trong ${folder}` } };
@@ -217,8 +272,11 @@ export function createAssistantGate(deps: {
     const files = Array.isArray(input.paths) ? input.paths.map((entry) => resolveToolPath(text(entry), deps.workspace)) : [];
     const folders = new Set(files.map((file) => (file ? path.dirname(file) : '')));
     // A folder takes everything in it along, so only single files are ever remembered.
-    if (folders.size !== 1 || files.some((file) => !file || isProtected(file) || !deps.isFile(file))) {
+    if (files.length === 0 || files.some((file) => !file || isProtected(file))) {
       return ALWAYS_ASK;
+    }
+    if (folders.size !== 1 || files.some((file) => !deps.isFile(file!))) {
+      return ASK_EACH_TIME;
     }
     const [folder] = folders;
     return { decision: 'ask', remember: { key: `trash:${samePath(folder)}`, label: `Chuyển file nằm ngay trong ${folder} vào Thùng rác` } };
@@ -259,7 +317,7 @@ export function createAssistantGate(deps: {
     return needed.every((grant) => grants.has(grant)) ? FREE : { decision: 'ask', remember: null, grants: needed };
   };
 
-  const classify = (toolName: string, input: AnyRecord, grants: Set<string>, cwd?: string): Classified => {
+  const classify = (toolName: string, input: AnyRecord, grants: Set<string>, isAutomatic: boolean, cwd?: string): Classified => {
     if (INTERACTIVE_TOOLS.has(toolName)) {
       return { decision: 'default' };
     }
@@ -294,7 +352,9 @@ export function createAssistantGate(deps: {
     if (toolName.startsWith(ASSISTANT_TOOL_PREFIX)) {
       const name = toolName.slice(ASSISTANT_TOOL_PREFIX.length);
       if (FREE_ASSISTANT_TOOLS.has(name)) return FREE;
-      return name === 'trash_files' ? classifyTrash(input) : ALWAYS_ASK;
+      if (name === 'trash_files') return classifyTrash(input);
+      // A result that hands out the next job by itself could go on for ever.
+      return name === 'send_to_session' && !isAutomatic ? ASK_EACH_TIME : ALWAYS_ASK;
     }
     if (toolName.startsWith(CHROME_PREFIX)) {
       return classifyChrome(toolName.slice(CHROME_PREFIX.length), input, grants);
@@ -307,7 +367,18 @@ export function createAssistantGate(deps: {
         return { decision: 'ask', remember: { key: `mail:${name}`, label: REMEMBERED_MAIL_TOOLS[name] } };
       }
     }
-    return ALWAYS_ASK;
+    if (toolName.startsWith('mcp__')) {
+      return READING_TOOL_NAME.test(toolName.split('__').at(-1) ?? '') ? ASK_EACH_TIME : ALWAYS_ASK;
+    }
+    return toolName === 'SendMessage' || toolName === 'RemoteTrigger' ? ALWAYS_ASK : ASK_EACH_TIME;
+  };
+
+  /** Not kept across a restart: forgetting it only brings the questions back. */
+  let pausedUntil = 0;
+  const readPausedUntil = (): number | null => (pausedUntil > deps.now() ? pausedUntil : null);
+  const pause = (): void => {
+    pausedUntil = deps.now() + PAUSE_MS;
+    deps.onPause();
   };
 
   const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
@@ -325,26 +396,34 @@ export function createAssistantGate(deps: {
       let isOver = false;
 
       const checkTool = (toolName: string, input: unknown, cwd?: string): AssistantToolVerdict => {
-        const result = classify(toolName, isRecord(input) ? input : {}, grants, cwd);
+        const result = classify(toolName, isRecord(input) ? input : {}, grants, isAutomatic, cwd);
         if (result.decision !== 'ask') {
-          return { decision: result.decision, rememberLabel: null, accept: () => {} };
+          return { decision: result.decision, rememberLabel: null, canPause: false, accept: () => {} };
         }
 
         const { remember, grants: wanted } = result;
+        const canPause = !result.isGrave;
+        if (canPause && readPausedUntil() !== null) {
+          return { decision: 'allow', rememberLabel: null, canPause, accept: () => {} };
+        }
         const key = remember ? hashKey(remember.key) : null;
         if (key && !isAutomatic && readRemembered().some((entry) => entry.key === key)) {
-          return { decision: 'allow', rememberLabel: null, accept: () => {} };
+          return { decision: 'allow', rememberLabel: null, canPause, accept: () => {} };
         }
         const rememberLabel = remember && !isAutomatic ? remember.label : null;
         return {
           decision: 'ask',
           rememberLabel,
-          accept: (isRemembered) => {
+          canPause,
+          accept: (answer) => {
             // After the turn, one "yes" is for one step only.
             if (!isOver) {
               wanted?.forEach((grant) => grants.add(grant));
             }
-            if (isRemembered && rememberLabel && key) {
+            if (answer === 'pause' && canPause) {
+              pause();
+            }
+            if (answer === 'always' && rememberLabel && key) {
               const kept = readRemembered().filter((entry) => entry.key !== key);
               kept.push({ id: randomUUID(), key, label: rememberLabel, createdAt: deps.now() });
               deps.store.set(JSON.stringify(kept));
@@ -361,6 +440,14 @@ export function createAssistantGate(deps: {
           grants.clear();
         },
       };
+    },
+
+    /** From now on, for half an hour, only what is grave is asked. */
+    pause,
+    /** Until when; null while everything is asked as usual. */
+    readPausedUntil,
+    resume(): void {
+      pausedUntil = 0;
     },
 
     listRemembered: (): AssistantRemembered[] => readRemembered().map(({ id, label, createdAt }) => ({ id, label, createdAt })),

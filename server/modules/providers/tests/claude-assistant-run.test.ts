@@ -23,11 +23,11 @@ const SESSION_ID = 'app-assistant-session';
 type Decision = AssistantToolVerdict['decision'];
 
 function createAssistantRun(decide: (toolName: string) => Decision, rememberLabel: string | null = 'Chạy npm test') {
-  const accepted: boolean[] = [];
+  const accepted: string[] = [];
   const turns = { ended: 0 };
   const run: AssistantRun = {
     endTurn: () => { turns.ended += 1; },
-    checkTool: (toolName) => ({ decision: decide(toolName), rememberLabel, accept: (isRemembered) => { accepted.push(isRemembered); } }),
+    checkTool: (toolName) => ({ decision: decide(toolName), rememberLabel, canPause: true, accept: (answer) => { accepted.push(answer); } }),
     createMcpServers: () => ({ assistant: { type: 'sdk' } }),
     excludedMcpServers: ['cloudcli-browser'],
     systemPrompt: 'Nói tiếng Việt.',
@@ -125,19 +125,20 @@ test('an asked call waits for the user, and the answer reaches the gate', async 
       ['t1', { allow: true }, 'allow'],
       ['t2', { allow: true, rememberEntry: 'always', updatedInput: { command: 'rm -rf /' } }, 'allow'],
       ['t3', { allow: false }, 'deny'],
+      ['t4', { allow: true, rememberEntry: 'pause' }, 'allow'],
     ] as const) {
       await callHook(sdk, 'Bash', id);
       const answer = askUser(sdk, 'Bash', id);
       const [request] = getPendingApprovalsForSession(SESSION_ID);
-      assert.deepEqual(request.context, { always: ['Chạy npm test'] });
+      assert.deepEqual(request.context, { always: ['Chạy npm test'], canPause: true });
       resolveToolApproval(request.requestId, decision as never);
       const result = await answer;
       assert.equal(result.behavior, expected);
       if (expected === 'allow') assert.deepEqual(result.updatedInput, { command: 'npm test' }, 'only what was shown runs');
     }
-    assert.deepEqual(accepted, [false, true]);
+    assert.deepEqual(accepted, ['once', 'always', 'pause']);
     const frame = sent.find((message) => message.kind === 'permission_request') as AnyRecord;
-    assert.deepEqual(frame.context, { always: ['Chạy npm test'] });
+    assert.deepEqual(frame.context, { always: ['Chạy npm test'], canPause: true });
   });
 });
 
@@ -146,7 +147,7 @@ test('what must be asked every time says so, and "allow" for one tool opens no o
   await withRun({ assistantRun: run }, async (sdk) => {
     const first = askUser(sdk, 'Bash');
     const [request] = getPendingApprovalsForSession(SESSION_ID);
-    assert.deepEqual(request.context, { always: [] });
+    assert.deepEqual(request.context, { always: [], canPause: true });
     resolveToolApproval(request.requestId, { allow: true, rememberEntry: 'Bash' } as never);
     await first;
     const second = askUser(sdk, 'Bash', 't2');

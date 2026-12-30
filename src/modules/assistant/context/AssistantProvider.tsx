@@ -60,6 +60,9 @@ type AssistantContextType = {
   speakNextReply: () => void;
   /** Takes back a "do not ask again". */
   forgetRemembered: (id: string) => void;
+  /** No questions for half an hour, except about what cannot be taken back. */
+  pauseAsking: () => void;
+  resumeAsking: () => void;
   /** Something is being read out on this tab, or is about to be. */
   isSpeaking: boolean;
   /** Counts the answers read out here; it rises when one has ended, was cut off, or could not be read. */
@@ -331,6 +334,8 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
     startNewChat: () => send({ type: 'new-chat' }),
     speakNextReply: () => send({ type: 'speak-next-reply' }),
     forgetRemembered: (id) => send({ type: 'forget-remembered', id }),
+    pauseAsking: () => send({ type: 'pause-asking' }),
+    resumeAsking: () => send({ type: 'resume-asking' }),
     isSpeaking: speakingCount > 0,
     repliesRead,
     startCall: () => send({ type: 'start-call' }),

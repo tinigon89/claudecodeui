@@ -1886,7 +1886,7 @@ async function queryClaudeSDK(
       const requestId = createRequestId();
       // Shaped like OpenCode's requests, which also remember on the server:
       // `always` names what "Always allow" would cover, empty when nothing may be.
-      const promptContext = verdict ? { always: verdict.rememberLabel ? [verdict.rememberLabel] : [] } : undefined;
+      const promptContext = verdict ? { always: verdict.rememberLabel ? [verdict.rememberLabel] : [], canPause: verdict.canPause } : undefined;
       ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, ...(promptContext ? { context: promptContext } : {}), sessionId: capturedSessionId || sessionId || null, provider: 'claude', ...memberPromptMark }));
       emitNotification(notificationEvent({
         provider: 'claude',
@@ -1933,7 +1933,7 @@ async function queryClaudeSDK(
 
       if (decision.allow && verdict) {
         // What was approved is what was shown, so an edited input is not taken.
-        verdict.accept(Boolean(decision.rememberEntry));
+        verdict.accept(decision.rememberEntry === 'pause' ? 'pause' : decision.rememberEntry ? 'always' : 'once');
         return { behavior: 'allow', updatedInput: input };
       }
 

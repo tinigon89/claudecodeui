@@ -92,7 +92,7 @@ export function createAssistantService(deps: {
   voice: Pick<ReturnType<typeof createAssistantVoice>, 'listVoices' | 'current' | 'select'>;
   chat: Pick<ReturnType<typeof createAssistantChat>,
     'current' | 'open' | 'startNew' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'startCall' | 'endCall' | 'disconnect'>;
-  gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget'>;
+  gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget' | 'pause' | 'resume' | 'readPausedUntil'>;
   now(): number;
   announceWindowMs: number;
 }) {
@@ -151,6 +151,7 @@ export function createAssistantService(deps: {
     voice: deps.voice.current(),
     chat: deps.chat.current(),
     remembered: deps.gate.listRemembered(),
+    askPausedUntil: deps.gate.readPausedUntil(),
   });
 
   const sendState = () => {
@@ -354,6 +355,12 @@ export function createAssistantService(deps: {
           return;
         case 'forget-remembered':
           deps.gate.forget(command.id);
+          break;
+        case 'pause-asking':
+          deps.gate.pause();
+          break;
+        case 'resume-asking':
+          deps.gate.resume();
           break;
       }
       pushState();
