@@ -101,7 +101,7 @@ const GRAVE_COMMANDS = [
   // Changes the computer, or hides what runs.
   /\b(stop|restart|suspend|disable|enable)-[a-z]+|\b(kill|pkill|taskkill|shutdown|logoff|bcdedit|schtasks|netsh|icacls|takeown|sc(\.exe)?\s+(stop|delete|config|create))\b/i,
   /\breg(\.exe)?\s+(add|delete|import|restore)|\b(set|new|rename)-item(property)?\b.*\b(hk[a-z]{2}|registry)/i,
-  /invoke-expression|\biex\b|encodedcommand|\b(powershell|pwsh)\b.*\s-e(nc?)?\s|frombase64string|set-executionpolicy|start-process.*runas/i,
+  /invoke-expression|\biex\b|[-/]encodedcommand|\b(powershell|pwsh)\b.*\s-e(nc?)?\s|frombase64string|set-executionpolicy|start-process.*runas/i,
   // The same from inside a script given on the command line.
   /unlink|rmsync|rmtree|os\.remove|shutil\.move|fs\.rm/i,
 ];

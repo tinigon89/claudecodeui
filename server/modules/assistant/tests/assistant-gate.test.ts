@@ -302,6 +302,7 @@ test('for half an hour nothing harmless is asked, whoever started the turn', () 
     ['PowerShell', { command: "$o=[IO.EnumerationOptions]::new(); $o.RecurseSubdirectories=$true; foreach($r in 'C:\\Users'){ Get-ChildItem $r -Force -ErrorAction Stop }" }],
     ['PowerShell', { command: 'Get-ChildItem $env:USERPROFILE -File | Sort-Object Length | Format-Table' }],
     ['PowerShell', { command: '$h.GetEnumerator() | ForEach-Object { "$($_.Value) $($_.Key)" }; exit 0' }],
+    ['PowerShell', { command: "Get-CimInstance Win32_Process | Where-Object CommandLine -match 'x|EncodedCommand' | ForEach-Object { $_.Name }" }],
     ['Bash', { command: 'python tidy.py && npm install' }],
     ['Bash', { command: 'gh pr view 5' }],
     ['Write', { file_path: path.join(HOME, 'p', 'a.ts') }],

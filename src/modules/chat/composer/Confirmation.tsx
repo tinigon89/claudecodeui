@@ -126,7 +126,7 @@ export const ConfirmationActions: React.FC<ConfirmationActionsProps> = ({
   return (
     <div
       data-slot="confirmation-actions"
-      className={cn('flex items-center justify-end gap-2 self-end', className)}
+      className={cn('flex flex-wrap items-center justify-end gap-2 self-end', className)}
       {...props}
     />
   );
