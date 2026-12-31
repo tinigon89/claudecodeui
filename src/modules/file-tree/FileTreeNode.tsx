@@ -124,6 +124,7 @@ export default function FileTreeNode({
     isDirectory && isOpen && 'border-l-2 border-primary/30',
     (isDirectory && !isOpen) || !isDirectory ? 'border-l-2 border-transparent' : '',
     'relative',
+    item.isIgnored && 'opacity-50',
     isDropTarget && 'bg-blue-500/10 ring-1 ring-inset ring-blue-500/40',
   );
 

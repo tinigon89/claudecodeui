@@ -17,8 +17,11 @@ import {
   resolvePathUnderRoots,
 } from '@/shared/utils.js';
 
+// Never listed: what is inside belongs to the version control tool.
+const VERSION_CONTROL_DIRECTORY_NAMES = new Set(['.git', '.svn', '.hg']);
+
 const HARD_EXCLUDED_DIRECTORY_NAMES = new Set([
-  'node_modules', '.git', '.svn', '.hg',
+  'node_modules', ...VERSION_CONTROL_DIRECTORY_NAMES,
 ]);
 
 const IGNORED_DIRECTORY_NAMES = new Set([
@@ -642,21 +645,32 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         targetPath = resolvePathInsideProject(projectRoot, directoryPath);
       }
       const includeEntry = await loadGitignoreFilter(projectRoot);
+      const segments = path.relative(projectRoot, targetPath).split(path.sep).filter(Boolean);
+      // Everything inside an ignored folder is ignored, whatever its own name.
+      const isInsideIgnored = segments.some((_, index) => {
+        const ancestorPath = segments.slice(0, index + 1).join('/');
+        return !includeEntry(ancestorPath, true, ancestorPath);
+      });
 
-      const found: Array<{ name: string; type: FileTreeNode['type'] }> = [];
+      const found: Array<{ name: string; type: FileTreeNode['type']; isIgnored: boolean }> = [];
       let truncated = false;
       await acquire();
       try {
         for await (const entry of fileSystem.openDirectory(targetPath)) {
           const isDirectory = entry.isDirectory();
-          if (!includeEntry(path.join(targetPath, entry.name), isDirectory)) {
+          if (isDirectory && VERSION_CONTROL_DIRECTORY_NAMES.has(entry.name)) {
             continue;
           }
           if (found.length >= MAXIMUM_DIRECTORY_NAMES_READ) {
             truncated = true;
             break;
           }
-          found.push({ name: entry.name, type: isDirectory ? 'directory' : 'file' });
+          const relativePath = [...segments, entry.name].join('/');
+          found.push({
+            name: entry.name,
+            type: isDirectory ? 'directory' : 'file',
+            isIgnored: isInsideIgnored || !includeEntry(relativePath, isDirectory, relativePath),
+          });
         }
       } catch (error) {
         mapFileSystemError(error, {
@@ -673,7 +687,10 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       const shown = found.slice(0, MAXIMUM_DIRECTORY_ENTRIES);
       return {
         entries: await Promise.all(
-          shown.map((entry) => describeEntry(path.join(targetPath, entry.name), entry.name, entry.type)),
+          shown.map(async ({ name, type, isIgnored }) => ({
+            ...await describeEntry(path.join(targetPath, name), name, type),
+            ...(isIgnored ? { isIgnored } : {}),
+          })),
         ),
         truncated: truncated || shown.length < found.length,
       };

@@ -288,12 +288,14 @@ export function useFileTreeOperations({
         throw new Error(`Failed to read "${node.name}" for ZIP export`);
       }
       const listing = (await response.json()) as FileTreeListing;
-      fileCount += listing.entries.filter((entry) => entry.type === 'file').length;
+      // Dependencies and build output stay out, unless that is the folder asked for.
+      const entries = folder.isIgnored ? listing.entries : listing.entries.filter((entry) => !entry.isIgnored);
+      fileCount += entries.filter((entry) => entry.type === 'file').length;
       // Never hand over an archive that is missing files without saying so.
       if (listing.truncated || fileCount > MAXIMUM_ZIP_FILES) {
         throw new Error(t('fileTree.toast.folderTooLarge', 'This folder has too many files to download as a ZIP'));
       }
-      return listing.entries;
+      return entries;
     };
 
     // Recursively get all files in the folder

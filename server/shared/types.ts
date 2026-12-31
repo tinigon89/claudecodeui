@@ -1652,6 +1652,8 @@ export type FileTreeNode = {
   permissions: string;
   permissionsRwx: string;
   isSymlink?: boolean;
+  // Left out by `.gitignore` or a dependency folder; only set when listing one directory.
+  isIgnored?: boolean;
   children?: FileTreeNode[];
 };
 
@@ -1835,7 +1837,7 @@ export type FileTreeServices = {
     projectId: string,
     options?: { respectGitignore: boolean },
   ): Promise<FileTreeNode[]>;
-  /** One directory of the project; `null` is the project root. Entries hidden by `.gitignore` are left out. */
+  /** One directory of the project; `null` is the project root. Ignored entries are listed too, marked `isIgnored`. */
   listProjectDirectory(projectId: string, directoryPath: string | null): Promise<FileTreeDirectoryListing>;
   /**
    * Finds files and folders by name anywhere in the project, or by path when

@@ -1072,6 +1072,8 @@ export type FileTreeNode = {
   size?: number;
   modified?: string;
   permissionsRwx?: string;
+  // Left out by `.gitignore` or a dependency folder, and shown faded.
+  isIgnored?: boolean;
   // Only set once the folder has been opened; see `useFileTreeData`.
   children?: FileTreeNode[];
   childrenLoading?: boolean;

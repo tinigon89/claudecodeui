@@ -63,6 +63,15 @@ test('only the root is read at first, and a folder when it is opened', async () 
   assert.ok(screen.getByText(/items are shown|folderTruncated/));
 });
 
+test('an ignored entry is shown faded', async () => {
+  folders[''] = [{ ...directory('node_modules'), isIgnored: true }, file('README.md')];
+  render(<FileTree selectedProject={project} />);
+  await waitFor(() => assert.ok(isShown('node_modules')));
+  const isFaded = (name: string) => screen.getByText(name).closest('.opacity-50') !== null;
+  assert.equal(isFaded('node_modules'), true);
+  assert.equal(isFaded('README.md'), false);
+});
+
 test('a folder that cannot be read says why, and the rest of the tree stays', async () => {
   render(<FileTree selectedProject={project} />);
   await waitFor(() => assert.ok(isShown('huge')));

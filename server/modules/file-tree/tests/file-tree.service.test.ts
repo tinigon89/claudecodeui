@@ -372,8 +372,10 @@ test('listProjectDirectory reads the one directory asked for, folders first', as
   }, 'dist/\n*.log');
 
   const root = await service.listProjectDirectory('project-1', null);
-  assert.deepEqual(root.entries.map(({ name, type }) => [name, type]), [['src', 'directory'], ['z.md', 'file']]);
-  assert.equal(root.entries[0].children, undefined);
+  assert.deepEqual(root.entries.map(({ name, type }) => [name, type]), [
+    ['dist', 'directory'], ['src', 'directory'], ['z.md', 'file'],
+  ]);
+  assert.equal(root.entries[1].children, undefined);
   assert.equal(root.truncated, false);
 
   const source = await service.listProjectDirectory('project-1', path.join(projectRoot, 'src'));
@@ -381,6 +383,23 @@ test('listProjectDirectory reads the one directory asked for, folders first', as
     (name) => path.join(projectRoot, 'src', name),
   ));
   assert.deepEqual(readDirectories, ['', 'src']);
+});
+
+test('listProjectDirectory marks what is ignored, and all that is inside it, but hides version control', async () => {
+  const { service } = createProjectService({
+    '.git': { HEAD: null },
+    'a.log': null,
+    'b.md': null,
+    node_modules: { react: { 'index.js': null } },
+    out: { 'report.md': null },
+  }, 'out/\n*.log');
+  const list = async (directoryPath: string | null) => (
+    await service.listProjectDirectory('project-1', directoryPath)
+  ).entries.map(({ name, isIgnored }) => [name, Boolean(isIgnored)]);
+
+  assert.deepEqual(await list(null), [['node_modules', true], ['out', true], ['a.log', true], ['b.md', false]]);
+  assert.deepEqual(await list('out'), [['report.md', true]]);
+  assert.deepEqual(await list('node_modules/react'), [['index.js', true]]);
 });
 
 test('listProjectDirectory of a huge folder keeps its subfolders and says that files are missing', async () => {
