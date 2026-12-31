@@ -14,6 +14,9 @@ type FileTreeUploadLimits = {
   maximumFileCount: number;
 };
 
+const DEFAULT_SEARCH_RESULTS = 200;
+const MAXIMUM_SEARCH_RESULTS = 500;
+
 type UploadedRequest = Request & {
   files?: Express.Multer.File[];
 };
@@ -47,6 +50,13 @@ function readProjectId(request: Request): string {
 function readFileReadOptions(request: Request): { confineToProject: boolean } {
   const { user } = request as Request & { user?: { role?: UserRole } };
   return { confineToProject: user?.role === 'member' };
+}
+
+function readSearchLimit(value: unknown): number {
+  const parsedLimit = typeof value === 'string' ? Number.parseInt(value, 10) : Number.NaN;
+  return Number.isFinite(parsedLimit) && parsedLimit > 0
+    ? Math.min(parsedLimit, MAXIMUM_SEARCH_RESULTS)
+    : DEFAULT_SEARCH_RESULTS;
 }
 
 function readEntryType(value: unknown): 'file' | 'directory' {
@@ -172,6 +182,23 @@ export function createFileTreeRouter(
   router.get('/projects/:projectId/files', createRouteHandler(async (request, response) => {
     response.json(await services.listProjectFiles(readProjectId(request), {
       respectGitignore: request.query.respectGitignore === 'true',
+    }));
+  }, logger));
+
+  router.get('/projects/:projectId/files/children', createRouteHandler(async (request, response) => {
+    const directoryPath = readOptionalString(request.query.path);
+    response.json(await services.listProjectDirectory(readProjectId(request), directoryPath || null));
+  }, logger));
+
+  router.get('/projects/:projectId/files/search', createRouteHandler(async (request, response) => {
+    // The browser drops a search as soon as the user types on.
+    const abortController = new AbortController();
+    response.on('close', () => abortController.abort());
+    response.json(await services.searchProjectFiles(readProjectId(request), {
+      query: readOptionalString(request.query.query) ?? '',
+      filesOnly: request.query.filesOnly === 'true',
+      limit: readSearchLimit(request.query.limit),
+      signal: abortController.signal,
     }));
   }, logger));
 

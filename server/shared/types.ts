@@ -1656,6 +1656,30 @@ export type FileTreeNode = {
 };
 
 /**
+ * One directory of a project, without the contents of its subdirectories.
+ *
+ * The browser asks for one of these each time a folder is opened, so a project
+ * of any size opens at once. `truncated` means the directory holds more entries
+ * than are sent for one folder; the rest can still be found by searching.
+ */
+export type FileTreeDirectoryListing = {
+  entries: FileTreeNode[];
+  truncated: boolean;
+};
+
+/**
+ * Matches of a file search over a whole project, best first.
+ *
+ * `relativePath` is the path from the project root with `/` separators, on
+ * every platform. `truncated` means there may be more matches than returned:
+ * the limit was reached, or the search ran out of time.
+ */
+export type FileTreeSearchResult = {
+  entries: Array<FileTreeNode & { relativePath: string }>;
+  truncated: boolean;
+};
+
+/**
  * Minimal directory-entry shape required during File Tree traversal.
  *
  * Production adapts Node `Dirent` objects to this structural contract. Tests
@@ -1811,6 +1835,19 @@ export type FileTreeServices = {
     projectId: string,
     options?: { respectGitignore: boolean },
   ): Promise<FileTreeNode[]>;
+  /** One directory of the project; `null` is the project root. Entries hidden by `.gitignore` are left out. */
+  listProjectDirectory(projectId: string, directoryPath: string | null): Promise<FileTreeDirectoryListing>;
+  /**
+   * Finds files and folders by name anywhere in the project, or by path when
+   * the query holds a slash. With `filesOnly` folders are left out, and a match
+   * on the path or on scattered letters also counts, after the name matches.
+   * An empty query returns the files nearest to the root. Aborting `signal`
+   * stops the walk.
+   */
+  searchProjectFiles(
+    projectId: string,
+    options: { query: string; filesOnly: boolean; limit: number; signal?: AbortSignal },
+  ): Promise<FileTreeSearchResult>;
   createEntry(input: {
     projectId: string;
     parentPath: string;

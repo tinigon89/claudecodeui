@@ -1,16 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 
 import { api } from '@/shared/api';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
-import type { Project } from '@/shared/types';
-
-type ProjectFileNode = {
-  name: string;
-  type: 'file' | 'directory';
-  path?: string;
-  children?: ProjectFileNode[];
-};
+import type { FileTreeSearchResult, Project } from '@/shared/types';
 
 export type MentionableFile = {
   name: string;
@@ -25,29 +18,13 @@ type UseFileMentionsOptions = {
   textareaRef: RefObject<HTMLTextAreaElement>;
 };
 
-const flattenFileTree = (files: ProjectFileNode[], basePath = ''): MentionableFile[] => {
-  let flattened: MentionableFile[] = [];
+const MAXIMUM_SHOWN_FILES = 10;
+// More than are shown, so that typing on narrows the list at once while the
+// next search is still on its way.
+const SEARCH_LIMIT = 50;
+const TYPING_PAUSE_MS = 120;
 
-  files.forEach((file) => {
-    const fullPath = basePath ? `${basePath}/${file.name}` : file.name;
-    if (file.type === 'directory' && file.children) {
-      flattened = flattened.concat(flattenFileTree(file.children, fullPath));
-      return;
-    }
-
-    if (file.type === 'file') {
-      flattened.push({
-        name: file.name,
-        path: fullPath,
-        relativePath: file.path,
-      });
-    }
-  });
-
-  return flattened;
-};
-
-// True when both flattened lists hold the same files in the same order.
+// True when both lists hold the same files in the same order.
 const haveSameFiles = (left: MentionableFile[], right: MentionableFile[]) =>
   left.length === right.length &&
   left.every(
@@ -56,116 +33,96 @@ const haveSameFiles = (left: MentionableFile[], right: MentionableFile[]) =>
 
 export function useFileMentions({ selectedProject, input, setInput, textareaRef }: UseFileMentionsOptions) {
   const projectId = selectedProject?.projectId;
-  const [fileList, setFileList] = useState<MentionableFile[]>([]);
+  // The latest search answer. Kept until the next one, so the list does not blink.
+  const [foundFiles, setFoundFiles] = useState<MentionableFile[]>([]);
   const [fileMentions, setFileMentions] = useState<string[]>([]);
-  const [filteredFiles, setFilteredFiles] = useState<MentionableFile[]>([]);
-  const [showFileDropdown, setShowFileDropdown] = useState(false);
+  // What is typed after the `@`; null while no `@` is being completed, or after Escape.
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
   const [cursorPosition, setCursorPosition] = useState(0);
   const [atSymbolPosition, setAtSymbolPosition] = useState(-1);
-  // The file-list request still in flight. Starting a new one aborts it, so an
-  // older response can never overwrite a newer list.
-  const fileListRequestRef = useRef<AbortController | null>(null);
+  const showFileDropdown = mentionQuery !== null;
 
-  const loadProjectFiles = useCallback(async (targetProjectId: string) => {
-    fileListRequestRef.current?.abort();
-    const abortController = new AbortController();
-    fileListRequestRef.current = abortController;
+  useEffect(() => {
+    setFoundFiles([]);
+  }, [projectId]);
 
-    try {
-      // File list is keyed by DB projectId now; the backend resolves it to
-      // the project's path before reading.
-      const response = await api.getFiles(targetProjectId, {
-        signal: abortController.signal,
-      });
-      if (!response.ok) {
-        return;
-      }
-
-      const files = (await response.json()) as ProjectFileNode[];
-      if (abortController.signal.aborted) {
-        return;
-      }
-      const nextFileList = flattenFileTree(files);
-      // Keeping the same array when nothing changed stops the filter effect
-      // below from re-running and resetting the highlighted row.
-      setFileList((previousFileList) =>
-        haveSameFiles(previousFileList, nextFileList) ? previousFileList : nextFileList,
-      );
-    } catch (error) {
-      // Ignore aborts from newer requests and rapid project switches; we only care about the latest request.
-      if ((error as { name?: string })?.name === 'AbortError') {
-        return;
-      }
-      console.error('Error fetching files:', error);
+  // Files are searched for on the server as the query is typed, so a file made a
+  // moment ago (an upload, an agent edit, a git checkout) is found, and nothing
+  // is loaded for a chat that never uses `@`. A newer query, Escape or another
+  // project aborts the search, so an older answer never overwrites a newer one.
+  useEffect(() => {
+    if (mentionQuery === null || !projectId) {
+      return undefined;
     }
-  }, []);
 
-  useEffect(() => {
-    const fetchProjectFiles = async () => {
-      setFileList([]);
-      setFilteredFiles([]);
-      if (!projectId) {
-        return;
+    const abortController = new AbortController();
+    const search = async () => {
+      try {
+        const response = await api.searchFiles(
+          projectId,
+          { query: mentionQuery, filesOnly: true, limit: SEARCH_LIMIT },
+          { signal: abortController.signal },
+        );
+        if (!response.ok) {
+          return;
+        }
+
+        const { entries } = (await response.json()) as FileTreeSearchResult;
+        if (abortController.signal.aborted) {
+          return;
+        }
+        const nextFiles = entries.map((entry) => ({
+          name: entry.name,
+          path: entry.relativePath,
+          relativePath: entry.path,
+        }));
+        // Keeping the same array when nothing changed keeps the highlighted row.
+        setFoundFiles((previousFiles) => (haveSameFiles(previousFiles, nextFiles) ? previousFiles : nextFiles));
+      } catch (error) {
+        if (!abortController.signal.aborted) {
+          console.error('Error searching files:', error);
+        }
       }
-
-      await loadProjectFiles(projectId);
     };
 
-    fetchProjectFiles();
+    const timer = setTimeout(() => void search(), mentionQuery ? TYPING_PAUSE_MS : 0);
     return () => {
-      fileListRequestRef.current?.abort();
+      clearTimeout(timer);
+      abortController.abort();
     };
-  }, [projectId, loadProjectFiles]);
-
-  // Files keep appearing after the list above was loaded (uploads, agent edits,
-  // the terminal, git checkouts) and nothing tells the composer about them, so
-  // the list is refetched each time the `@` dropdown opens. The dropdown stays
-  // open while the query is typed, so this is one request per `@`, not one per
-  // keystroke, and the previous list stays visible until the response lands.
-  useEffect(() => {
-    const refreshProjectFiles = async () => {
-      if (!showFileDropdown || !projectId) {
-        return;
-      }
-
-      await loadProjectFiles(projectId);
-    };
-
-    refreshProjectFiles();
-  }, [showFileDropdown, projectId, loadProjectFiles]);
+  }, [mentionQuery, projectId]);
 
   useEffect(() => {
     const textBeforeCursor = input.slice(0, cursorPosition);
     const lastAtIndex = textBeforeCursor.lastIndexOf('@');
-
-    if (lastAtIndex === -1) {
-      setShowFileDropdown(false);
-      setAtSymbolPosition(-1);
-      return;
-    }
-
     const textAfterAt = textBeforeCursor.slice(lastAtIndex + 1);
-    if (textAfterAt.includes(' ')) {
-      setShowFileDropdown(false);
+
+    if (lastAtIndex === -1 || textAfterAt.includes(' ')) {
+      setMentionQuery(null);
       setAtSymbolPosition(-1);
       return;
     }
 
     setAtSymbolPosition(lastAtIndex);
-    setShowFileDropdown(true);
+    setMentionQuery(textAfterAt);
+  }, [input, cursorPosition]);
+
+  // The answer may still be the one for a shorter query. Only what matches the
+  // text as typed is offered, so Enter never inserts something else.
+  const filteredFiles = useMemo(() => {
+    if (mentionQuery === null) {
+      return [];
+    }
+    const query = mentionQuery.toLowerCase();
+    return foundFiles
+      .filter((file) => file.path.toLowerCase().includes(query))
+      .slice(0, MAXIMUM_SHOWN_FILES);
+  }, [foundFiles, mentionQuery]);
+
+  useEffect(() => {
     setSelectedFileIndex(-1);
-
-    const matchingFiles = fileList
-      .filter(
-        (file) =>
-          file.name.toLowerCase().includes(textAfterAt.toLowerCase()) ||
-          file.path.toLowerCase().includes(textAfterAt.toLowerCase()),
-      )
-      .slice(0, 10);
-
-    setFilteredFiles(matchingFiles);
-  }, [input, cursorPosition, fileList]);
+  }, [filteredFiles]);
 
   const activeFileMentions = useMemo(() => {
     if (!input || fileMentions.length === 0) {
@@ -238,7 +195,7 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
         previousMentions.includes(file.path) ? previousMentions : [...previousMentions, file.path],
       );
 
-      setShowFileDropdown(false);
+      setMentionQuery(null);
       setAtSymbolPosition(-1);
 
       if (!textareaRef.current) {
@@ -266,12 +223,8 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
 
       if (event.key === 'Escape') {
         event.preventDefault();
-        // The caret is still inside the `@` query, so a refetch landing after
-        // this would re-open the dropdown (or first show it, when nothing
-        // matched yet) and take the next Enter. Drop it; re-opening the
-        // dropdown fetches again.
-        fileListRequestRef.current?.abort();
-        setShowFileDropdown(false);
+        // The caret is still inside the `@` query; only typing on re-opens the list.
+        setMentionQuery(null);
         return true;
       }
 

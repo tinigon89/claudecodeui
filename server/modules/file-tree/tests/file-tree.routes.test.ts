@@ -22,6 +22,8 @@ function createFakeServices(overrides: Partial<FileTreeServices> = {}): FileTree
     openFile: unexpectedOperation,
     saveTextFile: unexpectedOperation,
     listProjectFiles: unexpectedOperation,
+    listProjectDirectory: unexpectedOperation,
+    searchProjectFiles: unexpectedOperation,
     createEntry: unexpectedOperation,
     renameEntry: unexpectedOperation,
     deleteEntry: unexpectedOperation,
@@ -103,6 +105,46 @@ test('project files route requests gitignore filtering when explicitly enabled',
   });
 
   assert.deepEqual(inputs, [['project-1', { respectGitignore: true }]]);
+});
+
+test('children route lists the project root or the folder asked for', async () => {
+  const inputs: Parameters<FileTreeServices['listProjectDirectory']>[] = [];
+  const services = createFakeServices({
+    listProjectDirectory: async (...input) => {
+      inputs.push(input);
+      return { entries: [], truncated: false };
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const url = `${baseUrl}/api/file-tree/projects/project-1/files/children`;
+    assert.deepEqual(await (await fetch(url)).json(), { entries: [], truncated: false });
+    await fetch(`${url}?path=${encodeURIComponent('/work/a b')}`);
+  });
+
+  assert.deepEqual(inputs, [['project-1', null], ['project-1', '/work/a b']]);
+});
+
+test('search route reads its options and keeps the limit within bounds', async () => {
+  const inputs: unknown[] = [];
+  const services = createFakeServices({
+    searchProjectFiles: async (projectId, { signal, ...options }) => {
+      assert.equal(signal?.aborted, false);
+      inputs.push([projectId, options]);
+      return { entries: [], truncated: false };
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const url = `${baseUrl}/api/file-tree/projects/project-1/files/search`;
+    await fetch(`${url}?query=a%2Fb&filesOnly=true&limit=9999`);
+    await fetch(`${url}?limit=x`);
+  });
+
+  assert.deepEqual(inputs, [
+    ['project-1', { query: 'a/b', filesOnly: true, limit: 500 }],
+    ['project-1', { query: '', filesOnly: false, limit: 200 }],
+  ]);
 });
 
 test('create route parses the transport payload before invoking the service', async () => {

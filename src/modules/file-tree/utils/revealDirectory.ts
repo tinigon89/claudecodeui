@@ -10,20 +10,20 @@ const isAbsolutePath = (value: string): boolean => /^(\/|[A-Za-z]:\/)/.test(valu
 
 /**
  * The paths to expand, root first, so `reference` becomes visible in the file
- * tree; empty when the reference is not inside the loaded tree.
+ * tree; empty when the reference is not inside the project.
  *
- * Each level is looked up by name in the tree that is already loaded, rather
- * than composed as a string: an in-chat reference is usually relative
- * (`decisions/`, as the model wrote it) while every node is keyed by the
- * absolute path the server built with its own platform separator. Expansion
- * stops at the last level actually present, so a folder hidden by `.gitignore`
- * or below the walk depth still opens as far as the tree goes.
+ * Each level is read with `listDirectory` (`null` is the project root) and
+ * looked up by name, rather than composed as a string: an in-chat reference is
+ * usually relative (`decisions/`, as the model wrote it) while every node is
+ * keyed by the absolute path the server built with its own platform separator.
+ * Expansion stops at the last level actually present, so a folder hidden by
+ * `.gitignore` still opens as far as the tree goes.
  */
-export function directoryRevealPaths(
-  files: FileTreeNode[],
+export async function directoryRevealPaths(
+  listDirectory: (path: string | null) => Promise<FileTreeNode[] | null>,
   projectPath: string,
   reference: string,
-): string[] {
+): Promise<string[]> {
   const root = normalizePath(projectPath);
   const target = normalizePath(reference);
 
@@ -38,14 +38,15 @@ export function directoryRevealPaths(
   }
 
   const paths: string[] = [];
-  let level = files;
+  let parentPath: string | null = null;
   for (const segment of relative.split('/').filter(Boolean)) {
-    const directory = level.find((node) => node.type === 'directory' && node.name === segment);
+    const level: FileTreeNode[] | null = await listDirectory(parentPath);
+    const directory = level?.find((node) => node.type === 'directory' && node.name === segment);
     if (!directory) {
       break;
     }
     paths.push(directory.path);
-    level = directory.children ?? [];
+    parentPath = directory.path;
   }
 
   return paths;

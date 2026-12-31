@@ -331,6 +331,136 @@ test('listProjectFiles shares the entry limit across nested directories', async 
   );
 });
 
+/** A project made of nested objects: `null` is a file, an object a directory. */
+type FakeTree = { [name: string]: FakeTree | null };
+
+function createProjectService(tree: FakeTree, gitignore?: string) {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const readDirectories: string[] = [];
+  const service = createFileTreeService(createDependencies(createFakeFileSystem({
+    access: async () => undefined,
+    // The project exists only here, so there is no real path to compare.
+    realpath: async () => { throw new Error('no such path'); },
+    readTextFile: async () => {
+      if (gitignore === undefined) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return gitignore;
+    },
+    openDirectory: createDirectoryReader((directoryPath) => {
+      const relativePath = path.relative(projectRoot, directoryPath);
+      readDirectories.push(relativePath.split(path.sep).join('/'));
+      let level: FakeTree | null | undefined = tree;
+      for (const name of relativePath.split(path.sep).filter(Boolean)) level = level?.[name];
+      if (!level) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return Object.entries(level).map(([name, child]) => createDirectoryEntry(name, child !== null));
+    }),
+    lstat: async () => createStats(false, 0o644),
+  }), projectRoot));
+  const search = async (query: string, options: { filesOnly?: boolean; limit?: number; signal?: AbortSignal } = {}) => {
+    const { entries, truncated } = await service.searchProjectFiles('project-1', {
+      query, filesOnly: false, limit: 200, ...options,
+    });
+    return { paths: entries.map((entry) => entry.relativePath), truncated };
+  };
+  return { projectRoot, readDirectories, service, search };
+}
+
+test('listProjectDirectory reads the one directory asked for, folders first', async () => {
+  const { projectRoot, readDirectories, service } = createProjectService({
+    'z.md': null,
+    src: { 'b.ts': null, 'a.ts': null, deep: { 'c.ts': null } },
+    dist: { 'x.js': null },
+  }, 'dist/\n*.log');
+
+  const root = await service.listProjectDirectory('project-1', null);
+  assert.deepEqual(root.entries.map(({ name, type }) => [name, type]), [['src', 'directory'], ['z.md', 'file']]);
+  assert.equal(root.entries[0].children, undefined);
+  assert.equal(root.truncated, false);
+
+  const source = await service.listProjectDirectory('project-1', path.join(projectRoot, 'src'));
+  assert.deepEqual(source.entries.map((entry) => entry.path), ['deep', 'a.ts', 'b.ts'].map(
+    (name) => path.join(projectRoot, 'src', name),
+  ));
+  assert.deepEqual(readDirectories, ['', 'src']);
+});
+
+test('listProjectDirectory of a huge folder keeps its subfolders and says that files are missing', async () => {
+  const files = Object.fromEntries(Array.from({ length: 5_000 }, (_, index) => [`f${index}.txt`, null]));
+  const { service } = createProjectService({ ...files, zoo: {} });
+
+  const { entries, truncated } = await service.listProjectDirectory('project-1', null);
+  assert.equal(entries.length, 2_000);
+  assert.equal(entries[0].name, 'zoo');
+  assert.equal(truncated, true);
+});
+
+test('listProjectDirectory stays inside the project and reports a folder that is gone', async () => {
+  const { projectRoot, readDirectories, service } = createProjectService({});
+  await assert.rejects(
+    service.listProjectDirectory('project-1', path.dirname(projectRoot)),
+    (error: unknown) => error instanceof AppError && error.statusCode === 403,
+  );
+  assert.deepEqual(readDirectories, []);
+  await assert.rejects(
+    service.listProjectDirectory('project-1', 'gone'),
+    (error: unknown) => error instanceof AppError && error.statusCode === 404,
+  );
+});
+
+test('listProjectDirectory refuses a folder that a link leads out of the project', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  const service = createFileTreeService(createDependencies(createFakeFileSystem({
+    access: async () => undefined,
+    realpath: async () => path.resolve('somewhere-else'),
+  }), projectRoot));
+  await assert.rejects(
+    service.listProjectDirectory('project-1', path.join(projectRoot, 'link')),
+    (error: unknown) => error instanceof AppError && error.statusCode === 403,
+  );
+});
+
+test('searchProjectFiles finds files and folders by name, best match first', async () => {
+  const { search } = createProjectService({
+    docs: { 'my-button.md': null },
+    src: { Button: { 'index.ts': null }, 'Button.tsx': null, deep: { button: null } },
+    node_modules: { 'button.js': null },
+    out: { 'button.js': null },
+  }, 'out/');
+
+  assert.deepEqual((await search('button')).paths, [
+    'src/Button', 'src/deep/button', 'src/Button.tsx', 'docs/my-button.md',
+  ]);
+  // The name decides, unless the query is a path itself.
+  assert.deepEqual((await search('src')).paths, ['src']);
+  assert.deepEqual((await search('src\\deep')).paths, ['src/deep', 'src/deep/button']);
+  assert.deepEqual((await search('nothing')).paths, []);
+});
+
+test('searchProjectFiles for files only also matches the path, and scattered letters last', async () => {
+  const { search } = createProjectService({
+    src: { 'util.ts': null, chat: { 'Composer.tsx': null } },
+    'src-notes.md': null,
+  });
+  assert.deepEqual((await search('src', { filesOnly: true })).paths, [
+    'src-notes.md', 'src/util.ts', 'src/chat/Composer.tsx',
+  ]);
+  assert.deepEqual((await search('scomp', { filesOnly: true })).paths, ['src/chat/Composer.tsx']);
+  assert.deepEqual((await search('chat/composer.tsx', { filesOnly: true })).paths, ['src/chat/Composer.tsx']);
+});
+
+test('searchProjectFiles without a query gives the nearest files and does not walk on', async () => {
+  const { readDirectories, search } = createProjectService({
+    'a.md': null, 'b.md': null, 'c.md': null, src: { deep: { 'd.md': null } },
+  });
+  assert.deepEqual(await search('', { filesOnly: true, limit: 2 }), { paths: ['a.md', 'b.md'], truncated: true });
+  assert.deepEqual(readDirectories, ['']);
+});
+
+test('searchProjectFiles stops when the request is dropped', async () => {
+  const { readDirectories, search } = createProjectService({ 'a.md': null });
+  await search('a', { signal: AbortSignal.abort() });
+  assert.deepEqual(readDirectories, []);
+});
+
 test('readTextFile rejects traversal before invoking the filesystem adapter', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const readPaths: string[] = [];

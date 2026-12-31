@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import type { FileTreeNode } from '@/shared/types';
+import type { FileTreeNode, FileTreeSearchEntry } from '@/shared/types';
 
 const IMAGE_FILE_EXTENSIONS = new Set([
   'png',
@@ -13,21 +13,48 @@ const IMAGE_FILE_EXTENSIONS = new Set([
   'bmp',
 ]);
 
-export function filterFileTree(items: FileTreeNode[], query: string): FileTreeNode[] {
-  return items.reduce<FileTreeNode[]>((filteredItems, item) => {
-    const matchesName = item.name.toLowerCase().includes(query);
-    const filteredChildren =
-      item.type === 'directory' && item.children ? filterFileTree(item.children, query) : [];
+/**
+ * Arranges search matches as a tree, with the folders that lead to them. A
+ * matching folder without matches inside it has no `children`, so opening it
+ * loads it like any other folder.
+ */
+export function buildSearchTree(entries: FileTreeSearchEntry[]): FileTreeNode[] {
+  const root: FileTreeNode[] = [];
+  const nodes = new Map<string, FileTreeNode>();
 
-    if (matchesName || filteredChildren.length > 0) {
-      filteredItems.push({
-        ...item,
-        children: filteredChildren,
-      });
+  const addNode = (relativePath: string, node: FileTreeNode): FileTreeNode => {
+    const known = nodes.get(relativePath);
+    if (known) {
+      return Object.assign(known, node);
     }
+    nodes.set(relativePath, node);
 
-    return filteredItems;
-  }, []);
+    const parentEnd = relativePath.lastIndexOf('/');
+    if (parentEnd === -1) {
+      root.push(node);
+      return node;
+    }
+    const parentPath = relativePath.slice(0, parentEnd);
+    const parent = nodes.get(parentPath) ?? addNode(parentPath, {
+      type: 'directory',
+      name: parentPath.slice(parentPath.lastIndexOf('/') + 1),
+      // Both paths end alike, whatever separator the server uses.
+      path: node.path.slice(0, node.path.length - (relativePath.length - parentEnd)),
+    });
+    (parent.children ??= []).push(node);
+    return node;
+  };
+
+  entries.forEach(({ relativePath, ...node }) => addNode(relativePath, node as FileTreeNode));
+
+  const sort = (level: FileTreeNode[]) => {
+    level.sort((left, right) => (
+      left.type === right.type ? left.name.localeCompare(right.name) : left.type === 'directory' ? -1 : 1
+    ));
+    level.forEach((node) => node.children && sort(node.children));
+  };
+  sort(root);
+  return root;
 }
 
 // During search we auto-expand every directory present in the filtered subtree.

@@ -36,41 +36,53 @@ const files = [
   { type: 'file', name: 'README.md', path: `${ROOT}/README.md` },
 ] as unknown as FileTreeNode[];
 
-test('a relative reference resolves against the project root', () => {
-  assert.deepEqual(directoryRevealPaths(files, ROOT, 'decisions/'), [`${ROOT}/decisions`]);
+/** Answers like the server: one folder at a time, by path. */
+const listing = (tree: FileTreeNode[]) => async (path: string | null): Promise<FileTreeNode[] | null> => {
+  const find = (nodes: FileTreeNode[]): FileTreeNode[] | null => {
+    for (const node of nodes) {
+      const found = node.path === path ? node.children ?? [] : find(node.children ?? []);
+      if (found) return found;
+    }
+    return null;
+  };
+  return path === null ? tree : find(tree);
+};
+
+test('a relative reference resolves against the project root', async () => {
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, 'decisions/'), [`${ROOT}/decisions`]);
 });
 
-test('every ancestor of a nested reference is expanded, root first', () => {
-  assert.deepEqual(directoryRevealPaths(files, ROOT, 'src/modules/'), [
+test('every ancestor of a nested reference is expanded, root first', async () => {
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, 'src/modules/'), [
     `${ROOT}/src`,
     `${ROOT}/src/modules`,
   ]);
 });
 
-test('an absolute reference inside the project resolves to the same paths', () => {
-  assert.deepEqual(directoryRevealPaths(files, ROOT, `${ROOT}/src/modules`), [
+test('an absolute reference inside the project resolves to the same paths', async () => {
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, `${ROOT}/src/modules`), [
     `${ROOT}/src`,
     `${ROOT}/src/modules`,
   ]);
 });
 
-test('a sibling directory that merely shares the root prefix expands nothing', () => {
-  assert.deepEqual(directoryRevealPaths(files, ROOT, `${ROOT}-backup/src`), []);
+test('a sibling directory that merely shares the root prefix expands nothing', async () => {
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, `${ROOT}-backup/src`), []);
 });
 
-test('a path outside the project, and the root itself, expand nothing', () => {
-  assert.deepEqual(directoryRevealPaths(files, ROOT, '/etc/ssl'), []);
-  assert.deepEqual(directoryRevealPaths(files, ROOT, ROOT), []);
+test('a path outside the project, and the root itself, expand nothing', async () => {
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, '/etc/ssl'), []);
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, ROOT), []);
 });
 
-test('expansion stops at the last level the tree actually holds', () => {
+test('expansion stops at the last level the tree actually holds', async () => {
   // `dist/` is gitignored, so the tree never listed it.
-  assert.deepEqual(directoryRevealPaths(files, ROOT, 'src/dist/assets/'), [`${ROOT}/src`]);
-  assert.deepEqual(directoryRevealPaths(files, ROOT, 'README.md/'), []);
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, 'src/dist/assets/'), [`${ROOT}/src`]);
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, 'README.md/'), []);
 });
 
-test('windows separators and a ./ prefix are levelled before matching', () => {
-  assert.deepEqual(directoryRevealPaths(files, ROOT, './src/modules'), [
+test('windows separators and a ./ prefix are levelled before matching', async () => {
+  assert.deepEqual(await directoryRevealPaths(listing(files), ROOT, './src/modules'), [
     `${ROOT}/src`,
     `${ROOT}/src/modules`,
   ]);
@@ -84,7 +96,7 @@ test('windows separators and a ./ prefix are levelled before matching', () => {
       children: [],
     },
   ] as unknown as FileTreeNode[];
-  assert.deepEqual(directoryRevealPaths(windowsFiles, windowsRoot, 'C:\\Users\\odoo\\personal\\src'), [
+  assert.deepEqual(await directoryRevealPaths(listing(windowsFiles), windowsRoot, 'C:\\Users\\odoo\\personal\\src'), [
     'C:\\Users\\odoo\\personal\\src',
   ]);
 });

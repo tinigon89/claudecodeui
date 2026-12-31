@@ -1,11 +1,12 @@
 import type { DragEvent, ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Folder, FolderOpen, Upload } from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen, Loader2, Upload } from 'lucide-react';
 
 import { cn } from '@/shared/utils';
 import type { FileTreeNode as FileTreeNodeType, FileTreeViewMode } from '@/shared/types';
 import { Input } from '@/shared/ui';
 import FileContextMenu from '@/modules/file-tree/FileContextMenu';
+import FileTreeTruncatedNote from '@/modules/file-tree/FileTreeTruncatedNote';
 
 type FileTreeNodeProps = {
   item: FileTreeNodeType;
@@ -243,6 +244,17 @@ export default function FileTreeNode({
         rowContent
       )}
 
+      {isOpen && item.childrenLoading && (
+        <div className="py-1" style={{ paddingLeft: `${(level + 1) * 16 + 4}px` }}>
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+        </div>
+      )}
+      {isOpen && item.childrenError && (
+        <p className="py-1 pr-2 text-xs text-destructive" style={{ paddingLeft: `${(level + 1) * 16 + 4}px` }}>
+          {item.childrenError}
+        </p>
+      )}
+
       {isDirectory && isOpen && hasChildren && (
         <div className="relative">
           <span
@@ -280,6 +292,9 @@ export default function FileTreeNode({
               operationLoading={operationLoading}
             />
           ))}
+          {item.childrenTruncated && (
+            <FileTreeTruncatedNote shown={item.children?.length ?? 0} indent={(level + 1) * 16 + 4} />
+          )}
         </div>
       )}
     </div>

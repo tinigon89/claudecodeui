@@ -332,8 +332,16 @@ export const api = {
     get(fileContentPath(projectId, filePath), options),
   saveFile: (projectId: string, filePath: string, content: string) =>
     put(`/api/file-tree/projects/${projectId}/file`, { filePath, content }),
-  getFiles: (projectId: string, options: ApiRequestOptions = {}) =>
-    get(`/api/file-tree/projects/${projectId}/files${query({ respectGitignore: true })}`, options),
+  // One folder, `null` being the project root. There is no call for all files at
+  // once: a project can hold hundreds of thousands.
+  listDirectory: (projectId: string, path: string | null, options: ApiRequestOptions = {}) =>
+    get(`/api/file-tree/projects/${projectId}/files/children${query({ path })}`, options),
+  // Finds files (and folders, unless `filesOnly`) anywhere in the project.
+  searchFiles: (
+    projectId: string,
+    search: { query: string; filesOnly?: boolean; limit?: number },
+    options: ApiRequestOptions = {},
+  ) => get(`/api/file-tree/projects/${projectId}/files/search${query(search)}`, options),
 
   // File operations
   createFile: (

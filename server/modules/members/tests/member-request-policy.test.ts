@@ -43,6 +43,8 @@ const rows: Row[] = [
   // file tree
   ['GET', '/api/file-tree/upload-limits', {}, {}, allow],
   ['GET', '/api/file-tree/projects/p1/files', {}, {}, project],
+  ['GET', '/api/file-tree/projects/p1/files/children', {}, {}, project],
+  ['GET', '/api/file-tree/projects/p1/files/search', {}, {}, project],
   ['PUT', '/api/file-tree/projects/p1/file', {}, {}, project],
   ['POST', '/api/file-tree/projects/p1/files/upload', {}, {}, project],
   ['DELETE', '/api/file-tree/projects/p1/files', {}, {}, deny],

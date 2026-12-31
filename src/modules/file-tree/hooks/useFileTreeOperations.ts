@@ -3,13 +3,16 @@ import { useTranslation } from 'react-i18next';
 import JSZip from 'jszip';
 
 import { api } from '@/shared/api';
-import type { FileTreeNode,Project } from '@/shared/types';
+import type { FileTreeListing, FileTreeNode, Project } from '@/shared/types';
 import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 import { useIsMember } from '@/modules/auth';
 
 // Invalid filename characters
 const INVALID_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
 const RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+// The archive is put together in the browser's memory.
+const MAXIMUM_ZIP_FILES = 10_000;
 
 export type ToastMessage = {
   message: string;
@@ -276,6 +279,23 @@ export function useFileTreeOperations({
 
     const zip = new JSZip();
 
+    let fileCount = 0;
+
+    // The tree holds only what has been opened, so each folder is read here.
+    const readFolder = async (node: FileTreeNode): Promise<FileTreeNode[]> => {
+      const response = await api.listDirectory(selectedProject.projectId, node.path);
+      if (!response.ok) {
+        throw new Error(`Failed to read "${node.name}" for ZIP export`);
+      }
+      const listing = (await response.json()) as FileTreeListing;
+      fileCount += listing.entries.filter((entry) => entry.type === 'file').length;
+      // Never hand over an archive that is missing files without saying so.
+      if (listing.truncated || fileCount > MAXIMUM_ZIP_FILES) {
+        throw new Error(t('fileTree.toast.folderTooLarge', 'This folder has too many files to download as a ZIP'));
+      }
+      return listing.entries;
+    };
+
     // Recursively get all files in the folder
     const collectFiles = async (node: FileTreeNode, currentPath: string) => {
       const fullPath = currentPath ? `${currentPath}/${node.name}` : node.name;
@@ -289,19 +309,16 @@ export function useFileTreeOperations({
         // Store raw bytes in the archive so binary files stay intact.
         const fileBytes = await response.arrayBuffer();
         zip.file(fullPath, fileBytes);
-      } else if (node.type === 'directory' && node.children) {
+      } else {
         // Recursively process children
-        for (const child of node.children) {
+        for (const child of await readFolder(node)) {
           await collectFiles(child, fullPath);
         }
       }
     };
 
-    // If the folder has children, process them
-    if (folder.children && folder.children.length > 0) {
-      for (const child of folder.children) {
-        await collectFiles(child, '');
-      }
+    for (const child of await readFolder(folder)) {
+      await collectFiles(child, '');
     }
 
     // Generate ZIP file

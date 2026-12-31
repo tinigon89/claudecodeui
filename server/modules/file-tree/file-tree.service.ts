@@ -5,6 +5,7 @@ import ignore from 'ignore';
 import type {
   FileTreeDirectoryEntry,
   FileTreeNode,
+  FileTreeSearchResult,
   FileTreeServiceDependencies,
   FileTreeServices,
   FileTreeUploadedFile,
@@ -43,7 +44,22 @@ const COMMON_WORKSPACE_DIRECTORY_NAMES = [
 // server heap before the browser has a chance to switch to a narrower project.
 const MAXIMUM_FILE_TREE_ENTRIES = 10_000;
 
-type FileTreeEntryFilter = (entryPath: string, isDirectory: boolean) => boolean;
+// The browser draws a row for each entry of an open folder. Every name is still
+// read (up to the second number) and sorted first, so folders are never the
+// ones left out.
+const MAXIMUM_DIRECTORY_ENTRIES = 2_000;
+const MAXIMUM_DIRECTORY_NAMES_READ = 100_000;
+
+// A project of 100,000 entries takes a fraction of a second; this stops a walk
+// over something like a whole drive, which then answers with what it has found.
+const SEARCH_TIME_LIMIT_MS = 5_000;
+
+/**
+ * Whether an entry is shown. A caller that already has the path from the project
+ * root (with `/` separators) passes it as `relativePath`, and may then pass it as
+ * `entryPath` too: working it out for each of 100,000 entries is what costs time.
+ */
+type FileTreeEntryFilter = (entryPath: string, isDirectory: boolean, relativePath?: string) => boolean;
 
 function includeEntryByHardExclusions(entryPath: string, isDirectory: boolean): boolean {
   return !isDirectory || !HARD_EXCLUDED_DIRECTORY_NAMES.has(path.basename(entryPath));
@@ -74,6 +90,44 @@ function permissionBitsToRwx(permissionBits: number): string {
   const execute = permissionBits & 1 ? 'x' : '-';
   return read + write + execute;
 }
+
+function compareTreeEntries(
+  left: { name: string; type: FileTreeNode['type'] },
+  right: { name: string; type: FileTreeNode['type'] },
+): number {
+  if (left.type !== right.type) {
+    return left.type === 'directory' ? -1 : 1;
+  }
+  return left.name.localeCompare(right.name);
+}
+
+/** Whether every letter of `letters` occurs in `text` in that order, as when typing the initials of a path. */
+function hasLettersInOrder(text: string, letters: string): boolean {
+  let position = -1;
+  for (const letter of letters) {
+    position = text.indexOf(letter, position + 1);
+    if (position === -1) return false;
+  }
+  return letters.length > 0;
+}
+
+/** How well an entry matches a lower-case query, 0 being best; null when it does not match. */
+function rankSearchMatch(
+  name: string,
+  relativePath: string,
+  query: string,
+  filesOnly: boolean,
+): number | null {
+  const lowerName = name.toLowerCase();
+  const lowerPath = relativePath.toLowerCase();
+  if (lowerPath === query || lowerPath.endsWith(`/${query}`)) return 0;
+  if (lowerName.startsWith(query)) return 1;
+  if (lowerName.includes(query)) return 2;
+  if ((filesOnly || query.includes('/')) && lowerPath.includes(query)) return 3;
+  return filesOnly && hasLettersInOrder(lowerPath, query.replace(/\s+/g, '')) ? 4 : null;
+}
+
+const SEARCH_RANK_COUNT = 5;
 
 function validateFilename(name: string): void {
   if (!name.trim()) {
@@ -163,10 +217,13 @@ function createGitignoreEntryFilter(
 ): FileTreeEntryFilter {
   const gitignore = ignore().add(gitignoreContent);
 
-  return (entryPath, isDirectory) => {
+  return (
+    entryPath,
+    isDirectory,
+    relativePath = path.relative(projectRoot, entryPath).split(path.sep).join('/'),
+  ) => {
     if (!includeEntryByHardExclusions(entryPath, isDirectory)) return false;
 
-    const relativePath = path.relative(projectRoot, entryPath).split(path.sep).join('/');
     const matchPath = isDirectory ? `${relativePath}/` : relativePath;
     return !gitignore.ignores(matchPath);
   };
@@ -245,6 +302,71 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return visibleEntries;
   }
 
+  async function describeEntry(
+    itemPath: string,
+    name: string,
+    type: FileTreeNode['type'],
+  ): Promise<FileTreeNode> {
+    const item: FileTreeNode = {
+      name,
+      path: itemPath,
+      type,
+      size: 0,
+      modified: null,
+      permissions: '000',
+      permissionsRwx: '---------',
+    };
+
+    try {
+      await acquire();
+      try {
+        const stats = await fileSystem.lstat(itemPath);
+        const ownerPermissions = (stats.mode >> 6) & 7;
+        const groupPermissions = (stats.mode >> 3) & 7;
+        const otherPermissions = stats.mode & 7;
+
+        item.size = stats.size;
+        item.modified = stats.mtime.toISOString();
+        item.permissions = `${ownerPermissions}${groupPermissions}${otherPermissions}`;
+        item.permissionsRwx = permissionBitsToRwx(ownerPermissions)
+          + permissionBitsToRwx(groupPermissions)
+          + permissionBitsToRwx(otherPermissions);
+        if (stats.isSymbolicLink()) {
+          item.isSymlink = true;
+        }
+      } finally {
+        release();
+      }
+    } catch {
+      // Metadata failures should not hide an otherwise readable tree entry.
+    }
+
+    return item;
+  }
+
+  /** Reads the project's `.gitignore`; without one, conventional build and cache folders are hidden instead. */
+  async function loadGitignoreFilter(projectRoot: string): Promise<FileTreeEntryFilter> {
+    try {
+      const gitignoreContent = await fileSystem.readTextFile(path.join(projectRoot, '.gitignore'));
+      return createGitignoreEntryFilter(projectRoot, gitignoreContent);
+    } catch (error) {
+      if (readErrorCode(error) !== 'ENOENT') {
+        dependencies.logger.error(`Error reading .gitignore in "${projectRoot}"`, error);
+      }
+      return includeEntryByFallbackDirectoryNames;
+    }
+  }
+
+  async function resolveExistingProjectRoot(projectId: string): Promise<string> {
+    const projectRoot = await resolveProjectRoot(projectId);
+    try {
+      await fileSystem.access(projectRoot);
+    } catch {
+      throw createFileTreeError(`Project path not found: ${projectRoot}`, 404, 'PROJECT_PATH_NOT_FOUND');
+    }
+    return projectRoot;
+  }
+
   async function buildFileTree(
     directoryPath: string,
     maximumDepth: number,
@@ -256,39 +378,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
 
     const items = await Promise.all(visibleEntries.map(async (entry): Promise<FileTreeNode> => {
       const itemPath = path.join(directoryPath, entry.name);
-      const item: FileTreeNode = {
-        name: entry.name,
-        path: itemPath,
-        type: entry.isDirectory() ? 'directory' : 'file',
-        size: 0,
-        modified: null,
-        permissions: '000',
-        permissionsRwx: '---------',
-      };
-
-      try {
-        await acquire();
-        try {
-          const stats = await fileSystem.lstat(itemPath);
-          const ownerPermissions = (stats.mode >> 6) & 7;
-          const groupPermissions = (stats.mode >> 3) & 7;
-          const otherPermissions = stats.mode & 7;
-
-          item.size = stats.size;
-          item.modified = stats.mtime.toISOString();
-          item.permissions = `${ownerPermissions}${groupPermissions}${otherPermissions}`;
-          item.permissionsRwx = permissionBitsToRwx(ownerPermissions)
-            + permissionBitsToRwx(groupPermissions)
-            + permissionBitsToRwx(otherPermissions);
-          if (stats.isSymbolicLink()) {
-            item.isSymlink = true;
-          }
-        } finally {
-          release();
-        }
-      } catch {
-        // Metadata failures should not hide an otherwise readable tree entry.
-      }
+      const item = await describeEntry(itemPath, entry.name, entry.isDirectory() ? 'directory' : 'file');
 
       // Skip recursing into pseudo-filesystems and other system-critical
       // directories (e.g. /proc, /sys) — they're never valid project roots,
@@ -309,12 +399,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       return item;
     }));
 
-    return items.sort((left, right) => {
-      if (left.type !== right.type) {
-        return left.type === 'directory' ? -1 : 1;
-      }
-      return left.name.localeCompare(right.name);
-    });
+    return items.sort(compareTreeEntries);
   }
 
   /**
@@ -432,7 +517,7 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
         throw createFileTreeError('Directory not accessible', 404, 'DIRECTORY_NOT_ACCESSIBLE');
       }
 
-      const fileTree = await buildFileTree(resolvedPath, 1);
+      const fileTree = await buildFileTree(resolvedPath, 0);
       const directories = fileTree
         .filter((item) => item.type === 'directory')
         .map((item) => ({ path: item.path, name: item.name, type: 'directory' as const }))
@@ -540,26 +625,132 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     },
 
     async listProjectFiles(projectId, options) {
-      const projectRoot = await resolveProjectRoot(projectId);
-      try {
-        await fileSystem.access(projectRoot);
-      } catch {
-        throw createFileTreeError(`Project path not found: ${projectRoot}`, 404, 'PROJECT_PATH_NOT_FOUND');
-      }
-
-      let includeEntry: FileTreeEntryFilter | undefined;
-      if (options?.respectGitignore) {
-        try {
-          const gitignoreContent = await fileSystem.readTextFile(path.join(projectRoot, '.gitignore'));
-          includeEntry = createGitignoreEntryFilter(projectRoot, gitignoreContent);
-        } catch (error) {
-          if (readErrorCode(error) !== 'ENOENT') {
-            dependencies.logger.error(`Error reading .gitignore in "${projectRoot}"`, error);
-          }
-        }
-      }
-
+      const projectRoot = await resolveExistingProjectRoot(projectId);
+      const includeEntry = options?.respectGitignore
+        ? await loadGitignoreFilter(projectRoot)
+        : includeEntryByFallbackDirectoryNames;
       return buildFileTree(projectRoot, 10, 0, includeEntry);
+    },
+
+    async listProjectDirectory(projectId, directoryPath) {
+      const projectRoot = await resolveExistingProjectRoot(projectId);
+      let targetPath = projectRoot;
+      if (directoryPath !== null) {
+        // The check follows links, the listing keeps the path as asked for:
+        // the browser knows each folder by the path it was listed under.
+        await resolveConfinedReadablePath(projectRoot, directoryPath);
+        targetPath = resolvePathInsideProject(projectRoot, directoryPath);
+      }
+      const includeEntry = await loadGitignoreFilter(projectRoot);
+
+      const found: Array<{ name: string; type: FileTreeNode['type'] }> = [];
+      let truncated = false;
+      await acquire();
+      try {
+        for await (const entry of fileSystem.openDirectory(targetPath)) {
+          const isDirectory = entry.isDirectory();
+          if (!includeEntry(path.join(targetPath, entry.name), isDirectory)) {
+            continue;
+          }
+          if (found.length >= MAXIMUM_DIRECTORY_NAMES_READ) {
+            truncated = true;
+            break;
+          }
+          found.push({ name: entry.name, type: isDirectory ? 'directory' : 'file' });
+        }
+      } catch (error) {
+        mapFileSystemError(error, {
+          ENOENT: { message: 'Folder not found', statusCode: 404 },
+          ENOTDIR: { message: 'Path is not a directory', statusCode: 400 },
+          EACCES: { message: 'Permission denied', statusCode: 403 },
+          EPERM: { message: 'Permission denied', statusCode: 403 },
+        });
+      } finally {
+        release();
+      }
+
+      found.sort(compareTreeEntries);
+      const shown = found.slice(0, MAXIMUM_DIRECTORY_ENTRIES);
+      return {
+        entries: await Promise.all(
+          shown.map((entry) => describeEntry(path.join(targetPath, entry.name), entry.name, entry.type)),
+        ),
+        truncated: truncated || shown.length < found.length,
+      };
+    },
+
+    async searchProjectFiles(projectId, { query, filesOnly, limit, signal }) {
+      const projectRoot = await resolveExistingProjectRoot(projectId);
+      const includeEntry = await loadGitignoreFilter(projectRoot);
+      const wanted = query.trim().replace(/\\/g, '/').toLowerCase();
+      const deadline = Date.now() + SEARCH_TIME_LIMIT_MS;
+
+      type Match = { name: string; type: FileTreeNode['type']; relativePath: string };
+      const matchesByRank: Match[][] = Array.from({ length: SEARCH_RANK_COUNT }, () => []);
+      let truncated = false;
+      const isStopped = () => Boolean(signal?.aborted) || Date.now() > deadline;
+
+      // One level at a time, so what is nearest to the root is found first and
+      // the answer does not depend on which directory happened to be read first.
+      let level = [''];
+      while (level.length > 0 && !isStopped()) {
+        const nextLevel: string[] = [];
+        const levelMatches: Match[][] = matchesByRank.map(() => []);
+
+        await Promise.all(level.map(async (relativeDirectory) => {
+          await acquire();
+          try {
+            if (isStopped()) return;
+            const directoryPath = path.join(projectRoot, relativeDirectory);
+            for await (const entry of fileSystem.openDirectory(directoryPath)) {
+              if (isStopped()) return;
+              const isDirectory = entry.isDirectory();
+              const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
+              const rank = isDirectory && filesOnly ? null
+                : wanted ? rankSearchMatch(entry.name, relativePath, wanted, filesOnly) : 0;
+              // Ignore rules are slow to check, and most files do not match anyway.
+              if (!isDirectory && rank === null) continue;
+              if (!includeEntry(relativePath, isDirectory, relativePath)) continue;
+
+              if (isDirectory && !FORBIDDEN_WORKSPACE_PATHS.includes(
+                normalizeProjectPath(path.join(directoryPath, entry.name)),
+              )) {
+                nextLevel.push(relativePath);
+              }
+              if (rank !== null) {
+                levelMatches[rank].push({
+                  name: entry.name,
+                  type: isDirectory ? 'directory' : 'file',
+                  relativePath,
+                });
+              }
+            }
+          } catch {
+            // A folder that cannot be read has nothing to offer; the search goes on.
+          } finally {
+            release();
+          }
+        }));
+
+        levelMatches.forEach((matches, rank) => {
+          matches.sort((left, right) => left.relativePath.localeCompare(right.relativePath));
+          matchesByRank[rank].push(...matches.slice(0, limit + 1 - matchesByRank[rank].length));
+        });
+        level = nextLevel;
+
+        // Nothing deeper can rank above a full set of best matches.
+        if (matchesByRank[0].length > limit) break;
+      }
+
+      if (level.length > 0) truncated = true;
+      const matches = matchesByRank.flat();
+      const entries: FileTreeSearchResult['entries'] = await Promise.all(
+        (signal?.aborted ? [] : matches.slice(0, limit)).map(async (match) => ({
+          ...await describeEntry(path.join(projectRoot, match.relativePath), match.name, match.type),
+          relativePath: match.relativePath,
+        })),
+      );
+      return { entries, truncated: truncated || matches.length > limit };
     },
 
     async createEntry(input) {

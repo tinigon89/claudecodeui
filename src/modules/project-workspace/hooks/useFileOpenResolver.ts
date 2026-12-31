@@ -1,14 +1,7 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 
 import { api } from '@/shared/api';
-import type { Project } from '@/shared/types';
-
-type FileNode = {
-  type: 'file' | 'directory';
-  name: string;
-  path: string;
-  children?: FileNode[];
-};
+import type { FileTreeSearchResult, Project } from '@/shared/types';
 
 type FlatFile = {
   name: string;
@@ -25,16 +18,6 @@ const normalize = (value: string): string => value.replace(/\\/g, '/');
 // `C:/…`; counting it as absolute lets a Windows server resolve it as-is and a
 // POSIX one answer an honest 404 instead of opening some other file.
 const isAbsoluteRef = (value: string): boolean => /^(\/|[A-Za-z]:\/)/.test(value);
-
-const flatten = (nodes: FileNode[], out: FlatFile[]): void => {
-  for (const node of nodes) {
-    if (node.type === 'file') {
-      out.push({ name: node.name, path: node.path });
-    } else if (node.children && node.children.length > 0) {
-      flatten(node.children, out);
-    }
-  }
-};
 
 // References inside chat messages are often bare basenames (`foo.ts`) or partial
 // paths (`utils/foo.ts`) rather than full paths, so match by path suffix and
@@ -57,48 +40,36 @@ const findBestMatch = (files: FlatFile[], ref: string): string | null => {
   return files.find((file) => file.name === base)?.path ?? null;
 };
 
+async function searchFiles(projectId: string, query: string): Promise<FlatFile[]> {
+  try {
+    const response = await api.searchFiles(projectId, { query, filesOnly: true });
+    return response.ok ? ((await response.json()) as FileTreeSearchResult).entries : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Looks a reference up in the project: first as written, then by its filename alone. */
+async function findReferencedFile(projectId: string, ref: string): Promise<string | null> {
+  const target = ref.replace(/^\.\//, '');
+  const match = findBestMatch(await searchFiles(projectId, target), ref);
+  const base = target.split('/').pop();
+  if (match || !base || base === target) {
+    return match;
+  }
+  return findBestMatch(await searchFiles(projectId, base), ref);
+}
+
 /**
  * Wraps an `onFileOpen` handler so a possibly bare/partial file reference is
- * resolved against the project's file tree (cached per project) before the file
- * is opened in the in-app editor.
+ * resolved against the project's files before the file is opened in the in-app
+ * editor.
  */
 export function useFileOpenResolver(
   selectedProject: Project | null | undefined,
   onFileOpen: OnFileOpen,
 ): OnFileOpen {
   const projectId = selectedProject?.projectId;
-  const cacheRef = useRef<{ projectId?: string; files: Promise<FlatFile[]> | null }>({
-    projectId: undefined,
-    files: null,
-  });
-
-  const loadFiles = useCallback((): Promise<FlatFile[]> => {
-    if (!projectId) {
-      return Promise.resolve([]);
-    }
-    if (cacheRef.current.projectId === projectId && cacheRef.current.files) {
-      return cacheRef.current.files;
-    }
-
-    const filesPromise = (async () => {
-      try {
-        const response = await api.getFiles(projectId);
-        if (!response.ok) {
-          return [];
-        }
-        const data = await response.json();
-        const tree: FileNode[] = Array.isArray(data) ? data : [];
-        const flat: FlatFile[] = [];
-        flatten(tree, flat);
-        return flat;
-      } catch {
-        return [];
-      }
-    })();
-
-    cacheRef.current = { projectId, files: filesPromise };
-    return filesPromise;
-  }, [projectId]);
 
   return useCallback(
     (filePath: string, diffInfo?: any, line?: number | null) => {
@@ -115,11 +86,14 @@ export function useFileOpenResolver(
         onFileOpen(ref, diffInfo, line);
         return;
       }
-      void loadFiles().then((files) => {
-        const match = findBestMatch(files, ref);
+      if (!projectId || !ref) {
+        onFileOpen(ref, diffInfo, line);
+        return;
+      }
+      void findReferencedFile(projectId, ref).then((match) => {
         onFileOpen(match ?? ref, diffInfo, line);
       });
     },
-    [loadFiles, onFileOpen],
+    [projectId, onFileOpen],
   );
 }

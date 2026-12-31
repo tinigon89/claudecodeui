@@ -51,7 +51,7 @@ const fileTreeFileSystem: FileTreeFileSystem = {
   // `opendir` streams entries in batches and the handle is closed by the
   // iterator protocol, including when the caller stops early at the entry cap.
   openDirectory: async function* (directoryPath) {
-    yield* await fsPromises.opendir(directoryPath);
+    yield* await fsPromises.opendir(directoryPath, { bufferSize: 256 });
   },
   realpath: (candidatePath) => fsPromises.realpath(candidatePath),
   readTextFile: (filePath) => fsPromises.readFile(filePath, 'utf8'),

@@ -24,7 +24,7 @@ beforeEach(() => {
       return jsonResponse({ maximumFileSizeMegabytes: 300, maximumFileCount: 20 });
     }
     if (url.startsWith('/api/file-tree/projects/p1/files')) {
-      return jsonResponse([]);
+      return jsonResponse({ entries: [], truncated: false });
     }
     throw new Error(`unexpected fetch ${url}`);
   }));

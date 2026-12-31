@@ -20,6 +20,7 @@ type FileTreeHeaderProps = {
   onCollapseAll?: () => void;
   // Loading state
   loading?: boolean;
+  searching?: boolean;
   operationLoading?: boolean;
   isUploading?: boolean;
   uploadProgress?: number | null;
@@ -39,6 +40,7 @@ export default function FileTreeHeader({
   onRefresh,
   onCollapseAll,
   loading,
+  searching,
   operationLoading,
   isUploading,
   uploadProgress,
@@ -195,7 +197,13 @@ export default function FileTreeHeader({
 
       {/* Search Bar */}
       <div className="relative">
-        <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        {searching ? (
+          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          </span>
+        ) : (
+          <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        )}
         <Input
           type="text"
           placeholder={t('fileTree.searchPlaceholder')}

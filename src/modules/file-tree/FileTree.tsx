@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef } from 'react';
+import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, X, Loader2, Folder, Upload } from 'lucide-react';
@@ -6,18 +6,19 @@ import { AlertTriangle, Check, X, Loader2, Folder, Upload } from 'lucide-react';
 import { cn } from '@/shared/utils';
 import { ICON_SIZE_CLASS, getFileIconData } from '@/modules/file-tree/utils/fileIcons';
 import { useExpandedDirectories } from '@/modules/file-tree/hooks/useExpandedDirectories';
-import { useFileTreeData } from '@/modules/file-tree/hooks/useFileTreeData';
+import { ROOT_DIRECTORY, useFileTreeData } from '@/modules/file-tree/hooks/useFileTreeData';
 import { useFileTreeOperations } from '@/modules/file-tree/hooks/useFileTreeOperations';
 import { useFileTreeSearch } from '@/modules/file-tree/hooks/useFileTreeSearch';
 import { useFileTreeViewMode } from '@/modules/file-tree/hooks/useFileTreeViewMode';
 import { useFileTreeUpload } from '@/modules/file-tree/hooks/useFileTreeUpload';
 import type { DirectoryRevealRequest, FileTreeImageSelection, FileTreeNode,Project } from '@/shared/types';
-import { formatFileSize, formatRelativeTime, isImageFile } from '@/modules/file-tree/utils/fileTreeUtils';
+import { collectExpandedDirectoryPaths, formatFileSize, formatRelativeTime, isImageFile } from '@/modules/file-tree/utils/fileTreeUtils';
 import { directoryRevealPaths } from '@/modules/file-tree/utils/revealDirectory';
 import { ScrollArea, Input } from '@/shared/ui';
 import FileTreeBody from '@/modules/file-tree/FileTreeBody';
 import FileTreeDetailedColumns from '@/modules/file-tree/FileTreeDetailedColumns';
 import FileTreeHeader from '@/modules/file-tree/FileTreeHeader';
+import FileTreeTruncatedNote from '@/modules/file-tree/FileTreeTruncatedNote';
 import FileTreeLoadingState from '@/modules/file-tree/FileTreeLoadingState';
 import FileTreeUploadProgress from '@/modules/file-tree/FileTreeUploadProgress';
 import ImageViewer from '@/modules/file-tree/ImageViewer';
@@ -52,33 +53,87 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
     }
   }, [toast]);
 
-  const { files, loading, error, refreshFiles } = useFileTreeData(selectedProject);
-  const { viewMode, changeViewMode } = useFileTreeViewMode();
-  const { expandedDirs, toggleDirectory, expandDirectories, collapseAll } = useExpandedDirectories();
-  const { searchQuery, setSearchQuery, filteredFiles } = useFileTreeSearch({
+  const {
     files,
-    expandDirectories,
-  });
+    truncated,
+    isFirstLoad,
+    loading,
+    error,
+    attachChildren,
+    loadDirectory,
+    loadOpenDirectories,
+    refreshDirectories,
+  } = useFileTreeData(selectedProject);
+  const { viewMode, changeViewMode } = useFileTreeViewMode();
+  const { searchQuery, setSearchQuery, outcome: searchOutcome, searching, repeatSearch } = useFileTreeSearch(
+    selectedProject?.projectId,
+  );
+  // Search results open and close on their own, so the folders open before the
+  // search are the ones open after it.
+  const browsing = useExpandedDirectories();
+  const searchResults = useExpandedDirectories();
+  const { expandedDirs, toggleDirectory, collapseAll } = searchOutcome ? searchResults : browsing;
+  const { expandDirectories } = browsing;
+  const { replaceExpanded: replaceExpandedResults } = searchResults;
+
+  const shownFiles = useMemo(
+    () => (searchOutcome ? attachChildren(searchOutcome.tree) : files),
+    [attachChildren, files, searchOutcome],
+  );
+
+  useEffect(() => {
+    // Every match is in view until the user closes a folder.
+    replaceExpandedResults(collectExpandedDirectoryPaths(searchOutcome?.tree ?? []));
+  }, [replaceExpandedResults, searchOutcome]);
+
+  useEffect(() => {
+    loadOpenDirectories(shownFiles, expandedDirs);
+  }, [expandedDirs, loadOpenDirectories, shownFiles]);
+
+  const refreshFiles = useCallback(() => {
+    refreshDirectories(shownFiles, expandedDirs);
+    repeatSearch();
+  }, [expandedDirs, refreshDirectories, repeatSearch, shownFiles]);
 
   // The reveal request already served, so a later tree refresh does not fold
   // the folders open again over a collapse the user has since made.
   const revealedRef = useRef<DirectoryRevealRequest | null>(null);
 
-  // Expand every ancestor between the project root and the requested folder.
-  // A request that arrives before the tree finds nothing to expand and is
-  // retried when `files` lands.
+  // Expand every ancestor between the project root and the requested folder,
+  // reading each on the way since the tree may not have opened them yet.
   useEffect(() => {
     const projectRoot = selectedProject?.path || selectedProject?.fullPath;
     if (!revealDirectory || !projectRoot || revealedRef.current === revealDirectory) {
       return;
     }
-    const paths = directoryRevealPaths(files, projectRoot, revealDirectory.path);
-    if (paths.length === 0) {
-      return;
-    }
-    revealedRef.current = revealDirectory;
-    expandDirectories(paths);
-  }, [revealDirectory, selectedProject?.path, selectedProject?.fullPath, expandDirectories, files]);
+    let isCurrent = true;
+    const reveal = async () => {
+      const paths = await directoryRevealPaths(
+        (path) => loadDirectory(path ?? ROOT_DIRECTORY),
+        projectRoot,
+        revealDirectory.path,
+      );
+      if (!isCurrent) {
+        return;
+      }
+      revealedRef.current = revealDirectory;
+      if (paths.length > 0) {
+        setSearchQuery('');
+        expandDirectories(paths);
+      }
+    };
+    void reveal();
+    return () => {
+      isCurrent = false;
+    };
+  }, [
+    revealDirectory,
+    selectedProject?.path,
+    selectedProject?.fullPath,
+    expandDirectories,
+    loadDirectory,
+    setSearchQuery,
+  ]);
 
   // File operations
   const operations = useFileTreeOperations({
@@ -143,6 +198,12 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   const handleItemClick = useCallback(
     (item: FileTreeNode) => {
       if (item.type === 'directory') {
+        // Shown at once from the last time it was open, and read again for
+        // files that have changed since.
+        const isSearchFolder = searchOutcome && collectExpandedDirectoryPaths(searchOutcome.tree).includes(item.path);
+        if (!expandedDirs.has(item.path) && !isSearchFolder) {
+          void loadDirectory(item.path);
+        }
         toggleDirectory(item.path);
         return;
       }
@@ -161,7 +222,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
 
       onFileOpen?.(item.path);
     },
-    [onFileOpen, selectedProject, toggleDirectory],
+    [expandedDirs, loadDirectory, onFileOpen, searchOutcome, selectedProject, toggleDirectory],
   );
 
   const formatRelativeTimeLabel = useCallback(
@@ -169,7 +230,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
     [t],
   );
 
-  if (loading) {
+  if (isFirstLoad) {
     return <FileTreeLoadingState />;
   }
 
@@ -220,6 +281,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
         onRefresh={refreshFiles}
         onCollapseAll={collapseAll}
         loading={loading}
+        searching={searching}
         operationLoading={operationLoading}
         isUploading={upload.uploadProgress?.status === 'uploading'}
         uploadProgress={upload.uploadProgress?.progress ?? null}
@@ -228,7 +290,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
 
       <FileTreeUploadProgress upload={upload.uploadProgress} />
 
-      {viewMode === 'detailed' && filteredFiles.length > 0 && <FileTreeDetailedColumns />}
+      {viewMode === 'detailed' && shownFiles.length > 0 && <FileTreeDetailedColumns />}
 
       <ScrollArea className="flex-1 px-2 py-1">
         {/* New item input */}
@@ -264,10 +326,9 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
         )}
 
         <FileTreeBody
-          files={files}
-          filteredFiles={filteredFiles}
-          error={error}
-          searchQuery={searchQuery}
+          items={shownFiles}
+          isSearch={searchOutcome !== null}
+          error={searchOutcome?.failed ? t('fileTree.searchFailed', 'The search could not be completed.') : error}
           viewMode={viewMode}
           expandedDirs={expandedDirs}
           onItemClick={handleItemClick}
@@ -293,6 +354,14 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
           renameInputRef={renameInputRef}
           operationLoading={operationLoading}
         />
+        {searchOutcome?.truncated && (
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">
+            {t('fileTree.searchTruncated', 'Only the first {{shown}} matches are shown. Type more to narrow it down.', {
+              shown: searchOutcome.matchCount,
+            })}
+          </p>
+        )}
+        {!searchOutcome && truncated && <FileTreeTruncatedNote shown={files.length} />}
       </ScrollArea>
 
       {selectedImage && (

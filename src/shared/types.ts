@@ -1072,8 +1072,28 @@ export type FileTreeNode = {
   size?: number;
   modified?: string;
   permissionsRwx?: string;
+  // Only set once the folder has been opened; see `useFileTreeData`.
   children?: FileTreeNode[];
+  childrenLoading?: boolean;
+  childrenError?: string | null;
+  // The folder holds more entries than are listed.
+  childrenTruncated?: boolean;
   [key: string]: unknown;
+};
+
+/** One folder of a project as the server lists it, without the contents of its subfolders; used by the file tree, which asks for a folder when it is opened. */
+export type FileTreeListing = {
+  entries: FileTreeNode[];
+  truncated: boolean;
+};
+
+/** One file or folder found by searching a project. `relativePath` is from the project root, with `/` separators. */
+export type FileTreeSearchEntry = FileTreeNode & { relativePath: string };
+
+/** Answer to a file search, best match first; used by the file tree, the `@` file menu, the command palette and links to files in the chat. */
+export type FileTreeSearchResult = {
+  entries: FileTreeSearchEntry[];
+  truncated: boolean;
 };
 
 /** The image the file tree asked to preview, carrying the path plus the DB `projectId` the image viewer needs to build its raw content URL. */

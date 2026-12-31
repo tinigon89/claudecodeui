@@ -15,10 +15,10 @@ import type { Project } from '@/shared/types';
  * from the right one.
  */
 
-const getFiles = vi.fn();
+const searchFiles = vi.fn();
 
 vi.mock('@/shared/api', () => ({
-  api: { getFiles: (...args: unknown[]) => getFiles(...args) },
+  api: { searchFiles: (...args: unknown[]) => searchFiles(...args) },
 }));
 
 const { useFileOpenResolver } = await import('@/modules/project-workspace/hooks/useFileOpenResolver');
@@ -26,19 +26,16 @@ const { useFileOpenResolver } = await import('@/modules/project-workspace/hooks/
 const ROOT = '/home/odoo/workspace/personal';
 const project: Project = { projectId: 'p1', displayName: 'personal', fullPath: ROOT };
 
-const tree = [
-  { type: 'file', name: 'CLAUDE.md', path: `${ROOT}/CLAUDE.md` },
-  {
-    type: 'directory',
-    name: 'src',
-    path: `${ROOT}/src`,
-    children: [{ type: 'file', name: 'foo.ts', path: `${ROOT}/src/foo.ts` }],
-  },
-];
+const files = ['CLAUDE.md', 'src/foo.ts', 'lib/foo.ts'].map((relativePath) => ({
+  type: 'file', name: relativePath.split('/').pop(), path: `${ROOT}/${relativePath}`, relativePath,
+}));
 
 const setup = () => {
-  getFiles.mockReset();
-  getFiles.mockResolvedValue({ ok: true, json: async () => tree });
+  searchFiles.mockReset();
+  searchFiles.mockImplementation(async (_projectId: string, { query }: { query: string }) => ({
+    ok: true,
+    json: async () => ({ entries: files.filter((file) => file.relativePath.includes(query)), truncated: false }),
+  }));
   const onFileOpen = vi.fn();
   const { result } = renderHook(() => useFileOpenResolver(project, onFileOpen));
   return { resolve: result.current, onFileOpen };
@@ -49,8 +46,8 @@ test('an absolute path outside the project is passed through untouched', async (
   resolve('/home/odoo/.claude/CLAUDE.md');
   await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
   assert.equal(onFileOpen.mock.calls[0][0], '/home/odoo/.claude/CLAUDE.md');
-  // It does not even need the tree, so no request goes out.
-  assert.equal(getFiles.mock.calls.length, 0);
+  // It does not even need a search, so no request goes out.
+  assert.equal(searchFiles.mock.calls.length, 0);
 });
 
 test('an absolute path inside the project resolves to itself, as before', async () => {
@@ -60,7 +57,7 @@ test('an absolute path inside the project resolves to itself, as before', async 
   assert.equal(onFileOpen.mock.calls[0][0], `${ROOT}/src/foo.ts`);
 });
 
-test('partial references still match against the tree', async () => {
+test('partial references are looked up in the project', async () => {
   const { resolve, onFileOpen } = setup();
   resolve('foo.ts');
   await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
@@ -70,6 +67,14 @@ test('partial references still match against the tree', async () => {
   second.resolve('src/foo.ts');
   await waitFor(() => assert.equal(second.onFileOpen.mock.calls.length, 1));
   assert.equal(second.onFileOpen.mock.calls[0][0], `${ROOT}/src/foo.ts`);
+});
+
+test('a path that is not in the project as written falls back to the filename', async () => {
+  const { resolve, onFileOpen } = setup();
+  resolve('./old/place/foo.ts');
+  await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
+  assert.equal(onFileOpen.mock.calls[0][0], `${ROOT}/src/foo.ts`);
+  assert.deepEqual(searchFiles.mock.calls.map((call) => call[1].query), ['old/place/foo.ts', 'foo.ts']);
 });
 
 test('diffInfo and line survive the absolute-path shortcut', async () => {
