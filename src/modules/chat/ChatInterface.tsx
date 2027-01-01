@@ -60,8 +60,8 @@ type ChatInterfaceProps = {
   newSessionTrigger?: number;
   onTaskClick?: (...args: unknown[]) => void;
   onShowAllTasks?: (() => void) | null;
-  /** The mode the server runs this session in whatever is asked, so the composer offers no other. */
-  fixedPermissionMode?: PermissionMode;
+  /** The session's permission mode is its own: it neither starts in the mode of other chats nor becomes theirs. */
+  hasOwnPermissionMode?: boolean;
   /** Called when the user dictates a message instead of typing it. */
   onVoiceInput?: () => void;
   /** What the user said in a call. Sent once per `id`, as if dictated and sent at once. */
@@ -92,7 +92,7 @@ function ChatInterface({
   externalMessageUpdate,
   newSessionTrigger,
   onShowAllTasks,
-  fixedPermissionMode,
+  hasOwnPermissionMode,
   onVoiceInput,
   spokenMessage = null,
 }: ChatInterfaceProps) {
@@ -210,7 +210,7 @@ function ChatInterface({
     selectedProject,
     newSessionTrigger,
     currentSessionId,
-    fixedPermissionMode,
+    hasOwnPermissionMode,
   });
 
   // Brand-new conversation: the composer allocated a stable session id via

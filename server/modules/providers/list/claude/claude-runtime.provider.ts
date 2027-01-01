@@ -522,14 +522,21 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
     };
   }
 
-  // The assistant's own session: its gate decides what is asked, so no mode or
-  // tool list of the composer applies. It keeps its notes in its own folder.
+  // The assistant's own session: always a mode by name, so that the one in the
+  // user's settings, or a "skip permissions" switch meant for other chats, never
+  // stands in for the one chosen here. In `default` its gate decides what is
+  // asked, and no tool list of the composer applies; in the other modes the
+  // tools the user blocked stay blocked. It keeps its notes in its own folder.
   const assistantRun = options.assistantRun as AssistantRun | undefined;
   if (assistantRun) {
-    sdkOptions.permissionMode = 'default';
-    sdkOptions.allowedTools = [];
+    const mode = permissionMode || 'default';
+    sdkOptions.permissionMode = mode;
+    sdkOptions.allowedTools = mode === 'plan' ? [...PLAN_MODE_TOOLS] : [];
     // Left out of the server list below too, but the user's settings bring them back.
-    sdkOptions.disallowedTools = assistantRun.excludedMcpServers.map((name) => `mcp__${name}`);
+    sdkOptions.disallowedTools = [
+      ...assistantRun.excludedMcpServers.map((name) => `mcp__${name}`),
+      ...(mode === 'default' ? [] : settings.disallowedTools || []),
+    ];
     sdkOptions.systemPrompt = { ...sdkOptions.systemPrompt, append: assistantRun.systemPrompt };
     sdkOptions.settings = { ...(sdkOptions.settings || {}), autoMemoryDirectory: assistantRun.memoryDirectory };
   }
@@ -1767,7 +1774,11 @@ async function queryClaudeSDK(
             if (input.agent_id) {
               agentRuns.set(input.agent_id, run);
             }
-            verdict = run.checkTool(input.tool_name, input.tool_input, input.cwd);
+            // The mode also changes from inside, as when a plan is approved. Bypass may be
+            // refused by a running process, which then reports the mode it fell back to.
+            const mode = sdkOptions.permissionMode === 'bypassPermissions' ? 'bypassPermissions'
+              : input.permission_mode ?? sdkOptions.permissionMode;
+            verdict = run.checkTool(input.tool_name, input.tool_input, input.cwd, mode);
           } catch (error) {
             // A hook that throws is skipped, which would leave the call to the allow rules.
             console.error('[Claude SDK] The assistant gate failed:', error);
@@ -1855,12 +1866,13 @@ async function queryClaudeSDK(
       // The hook judged this call knowing the folder it runs in; asked again
       // only for a call that came without one.
       const verdict = assistantRun && !requiresInteraction
-        ? assistantVerdicts.get(context?.toolUseID ?? '') ?? assistantRun.checkTool(toolName, input, options.cwd)
+        ? assistantVerdicts.get(context?.toolUseID ?? '') ?? assistantRun.checkTool(toolName, input, options.cwd, sdkOptions.permissionMode)
         : null;
       assistantVerdicts.delete(context?.toolUseID ?? '');
 
       if (verdict) {
-        if (verdict.decision === 'allow') {
+        if (verdict.decision === 'allow'
+          || (verdict.decision === 'default' && sdkOptions.permissionMode === 'bypassPermissions')) {
           return { behavior: 'allow', updatedInput: input };
         }
       } else if (!requiresInteraction) {

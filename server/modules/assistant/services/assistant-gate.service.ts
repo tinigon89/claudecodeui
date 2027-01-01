@@ -26,13 +26,18 @@ const CHROME_PREFIX = 'mcp__claude-in-chrome__';
 
 /** They only look, or only organise the conversation itself. */
 const FREE_TOOLS = new Set([
-  'WebSearch', 'ToolSearch', 'Skill', 'TodoWrite', 'TodoRead', 'EnterPlanMode',
+  'CronList', 'WebSearch', 'ToolSearch', 'Skill', 'TodoWrite', 'TodoRead', 'EnterPlanMode',
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskOutput', 'TaskStop', 'BashOutput', 'KillShell',
   'ListMcpResourcesTool',
 ]);
 /** These put their own question to the user, which already is the approval. */
 const INTERACTIVE_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const FREE_ASSISTANT_TOOLS = new Set(['get_board', 'list_projects', 'list_sessions', 'read_session']);
+/** Hands work to another session; its result comes back as a turn nobody typed. */
+const SEND_TOOL = `${ASSISTANT_TOOL_PREFIX}send_to_session`;
+const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** The modes in which the user leaves it to Claude Code what is asked, as in any other chat. */
+const CLAUDE_CODE_MODES = new Set(['auto', 'bypassPermissions', 'plan']);
 const FREE_MAIL_TOOL = /^(list|read|search)_/;
 /** Changes that send nothing and are undone with one click. */
 const REMEMBERED_MAIL_TOOLS: Record<string, string> = {
@@ -109,6 +114,17 @@ const GRAVE_COMMANDS = [
 const SECRET_MENTION = /(^|[\s"'`=\\/])\.(env|ssh|aws|gnupg|azure|kube|docker|config|claude|codex|cloudcli|credentials|git-credentials|npmrc|netrc|pypirc|git[\\/])|secret|credential|passw|token|api[-_]?key|private[-_]?key|auth\.(json|db)|id_(rsa|dsa|ecdsa|ed25519)|(?<!\$[\w.]*)\.(env|pem|key|pfx|p12|ppk|kdbx)\b|login data|\bprintenv\b|(?<!\$)\benv:|^env$|getenvironmentvariables/i;
 /** Reads on another service. Any other name may change or send something there. */
 const READING_TOOL_NAME = /(^|_)(get|list|read|search|query|find|fetch|resolve|describe|view|show|status)(_|-|$)/i;
+
+/** What makes two calls the same one, for the tools whose input says all they do; null for the others. */
+function readRepeatKey(toolName: string, input: AnyRecord, cwd?: string): string | null {
+  if (toolName === 'Bash' || toolName === 'PowerShell') {
+    // The description beside the command is worded anew each time.
+    return JSON.stringify([toolName, cwd, input.command]);
+  }
+  return toolName === `${CHROME_PREFIX}javascript_tool` || toolName === `${CHROME_PREFIX}browser_batch`
+    ? JSON.stringify([toolName, input])
+    : null;
+}
 
 const isRecord = (value: unknown): value is AnyRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -392,11 +408,22 @@ export function createAssistantGate(deps: {
     startTurn({ automatic }: { automatic: boolean }): Pick<AssistantRun, 'checkTool' | 'endTurn'> {
       /** What the user allowed in the browser, for this turn only. */
       const grants = new Set<string>();
+      /** Calls the user allowed in this turn: the very same one is not asked twice. */
+      const approvedCalls = new Set<string>();
       let isAutomatic = automatic;
       let isOver = false;
 
-      const checkTool = (toolName: string, input: unknown, cwd?: string): AssistantToolVerdict => {
-        const result = classify(toolName, isRecord(input) ? input : {}, grants, isAutomatic, cwd);
+      const checkTool = (toolName: string, rawInput: unknown, cwd?: string, mode = 'default'): AssistantToolVerdict => {
+        const input = isRecord(rawInput) ? rawInput : {};
+        const result = classify(toolName, input, grants, isAutomatic, cwd);
+        const isEdit = EDIT_TOOLS.has(toolName);
+        const isLeftToClaudeCode = result.decision === 'allow' ? mode === 'plan' && isEdit
+          // One result handing out the next job could go on for ever, which no mode is meant to allow.
+          : !(isAutomatic && toolName === SEND_TOOL)
+            && (CLAUDE_CODE_MODES.has(mode) || (mode === 'acceptEdits' && isEdit));
+        if (isLeftToClaudeCode) {
+          return { decision: 'default', rememberLabel: null, canPause: false, accept: () => {} };
+        }
         if (result.decision !== 'ask') {
           return { decision: result.decision, rememberLabel: null, canPause: false, accept: () => {} };
         }
@@ -404,6 +431,10 @@ export function createAssistantGate(deps: {
         const { remember, grants: wanted } = result;
         const canPause = !result.isGrave;
         if (canPause && readPausedUntil() !== null) {
+          return { decision: 'allow', rememberLabel: null, canPause, accept: () => {} };
+        }
+        const repeatKey = readRepeatKey(toolName, input, cwd);
+        if (repeatKey && approvedCalls.has(repeatKey)) {
           return { decision: 'allow', rememberLabel: null, canPause, accept: () => {} };
         }
         const key = remember ? hashKey(remember.key) : null;
@@ -419,6 +450,7 @@ export function createAssistantGate(deps: {
             // After the turn, one "yes" is for one step only.
             if (!isOver) {
               wanted?.forEach((grant) => grants.add(grant));
+              if (repeatKey) approvedCalls.add(repeatKey);
             }
             if (answer === 'pause' && canPause) {
               pause();
@@ -438,6 +470,7 @@ export function createAssistantGate(deps: {
           isAutomatic = true;
           isOver = true;
           grants.clear();
+          approvedCalls.clear();
         },
       };
     },

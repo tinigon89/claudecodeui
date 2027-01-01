@@ -205,23 +205,24 @@ test('a remembered answer covers what its label says and nothing beside it', () 
 });
 
 test('allowing once is not remembering, and a remembered answer can be taken back', () => {
-  const { gate, check, decide } = createGate();
+  const { gate, check } = createGate();
+  const decideNextTurn = (command: string) => gate.startTurn({ automatic: false }).checkTool('Bash', { command }).decision;
   check('Bash', { command: 'npm test' }).accept('once');
-  assert.equal(decide('Bash', { command: 'npm test' }), 'ask');
+  assert.equal(decideNextTurn('npm test'), 'ask');
 
-  check('Bash', { command: 'npm test' }).accept('always');
+  gate.startTurn({ automatic: false }).checkTool('Bash', { command: 'npm test' }).accept('always');
   check('Bash', { command: 'npm run build' }).accept('always');
   const [entry] = gate.listRemembered();
   assert.equal(gate.listRemembered().length, 2);
   gate.forget(entry.id);
-  assert.equal(decide('Bash', { command: 'npm test' }), 'ask');
-  assert.equal(decide('Bash', { command: 'npm run build' }), 'allow');
+  assert.equal(decideNextTurn('npm test'), 'ask');
+  assert.equal(decideNextTurn('npm run build'), 'allow');
 });
 
 test('what is always asked is never remembered, whatever the client answers', () => {
-  const { gate, check, decide } = createGate();
+  const { gate, check } = createGate();
   check('Bash', { command: 'git push' }).accept('always');
-  assert.equal(decide('Bash', { command: 'git push' }), 'ask');
+  assert.equal(gate.startTurn({ automatic: false }).checkTool('Bash', { command: 'git push' }).decision, 'ask');
   assert.deepEqual(gate.listRemembered(), []);
 });
 
@@ -332,7 +333,7 @@ test('for half an hour nothing harmless is asked, whoever started the turn', () 
 
   clock.now += 30 * 60_000;
   assert.equal(gate.readPausedUntil(), null);
-  assert.equal(level('Bash', { command: 'python tidy.py' }), 'always');
+  assert.equal(level('Bash', { command: 'python tidy.py --all' }), 'always');
 });
 
 test('a pause can be ended early', () => {
@@ -377,4 +378,53 @@ test('what cannot be taken back, reaches others or opens a secret is asked durin
     assert.equal(`${verdict.decision} ${verdict.canPause}`, 'ask false', `${tool} ${JSON.stringify(input)}`);
   }
   check('Bash', { command: 'git push' }).accept('pause');
+});
+
+test('the very same call is not asked twice in one turn, however the two are described', () => {
+  const { turn, decide, check } = createGate();
+  const script = { action: 'javascript_exec', tabId: 1, text: 'next(5)' };
+  check('Bash', { command: 'python tidy.py', description: 'Tidy' }, '/p').accept('once');
+  check(chrome('javascript_tool'), script).accept('once');
+
+  assert.equal(decide('Bash', { command: 'python tidy.py', description: 'Tidy again' }, '/p'), 'allow');
+  assert.equal(decide(chrome('javascript_tool'), script), 'allow');
+  assert.equal(decide('Bash', { command: 'python tidy.py' }, '/elsewhere'), 'ask');
+  assert.equal(decide('Bash', { command: 'python tidy.py --all' }, '/p'), 'ask');
+  assert.equal(decide(chrome('javascript_tool'), { ...script, text: 'next(50)' }), 'ask');
+
+  turn.endTurn();
+  assert.equal(decide('Bash', { command: 'python tidy.py' }, '/p'), 'ask');
+});
+
+test('sending the same message twice is asked twice', () => {
+  const { check, decide } = createGate();
+  const message = { sessionId: 's1', message: 'x' };
+  check(own('send_to_session'), message).accept('once');
+  assert.equal(decide(own('send_to_session'), message), 'ask');
+});
+
+test('in the other modes Claude Code decides what is asked, as in any chat', () => {
+  const { check } = createGate();
+  const decideIn = (mode: string, tool: string, input: object = {}) => check(tool, input, undefined, mode).decision;
+  for (const mode of ['auto', 'bypassPermissions', 'plan']) {
+    assert.equal(decideIn(mode, 'Bash', { command: 'git push' }), 'default', mode);
+    assert.equal(decideIn(mode, own('send_to_session'), { sessionId: 's1' }), 'default', mode);
+    // What only looks needs nobody's judgement.
+    assert.equal(decideIn(mode, own('get_board')), 'allow', mode);
+  }
+  assert.equal(decideIn('acceptEdits', 'Write', { file_path: 'a.ts' }), 'default');
+  assert.equal(decideIn('acceptEdits', 'Bash', { command: 'python tidy.py' }), 'ask');
+  // A plan changes nothing, its own notes included.
+  const note = { file_path: path.join(WORKSPACE, 'memory', 'a.md') };
+  assert.equal(decideIn('plan', 'Write', note), 'default');
+  assert.equal(decideIn('auto', 'Write', note), 'allow');
+});
+
+test('no mode lets a result hand out the next job by itself', () => {
+  const { gate } = createGate();
+  const automatic = gate.startTurn({ automatic: true });
+  for (const mode of ['default', 'auto', 'acceptEdits', 'bypassPermissions']) {
+    assert.equal(automatic.checkTool(own('send_to_session'), { sessionId: 's1' }, undefined, mode).decision, 'ask', mode);
+  }
+  assert.equal(automatic.checkTool('Bash', { command: 'python tidy.py' }, undefined, 'auto').decision, 'default');
 });

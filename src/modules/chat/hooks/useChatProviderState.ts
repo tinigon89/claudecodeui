@@ -112,8 +112,8 @@ type UseChatProviderStateArgs = {
    * selects it, and cleared on New Session or navigating away.
    */
   currentSessionId?: string | null;
-  /** The one mode this session can run in, whatever the provider offers. */
-  fixedPermissionMode?: PermissionMode;
+  /** The session's permission mode is its own: it takes none from other chats or Settings, and gives them none. */
+  hasOwnPermissionMode?: boolean;
 };
 
 type ProviderModelsApiResponse = {
@@ -203,7 +203,7 @@ export function useChatProviderState({
   selectedProject,
   newSessionTrigger,
   currentSessionId = null,
-  fixedPermissionMode,
+  hasOwnPermissionMode = false,
 }: UseChatProviderStateArgs) {
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
@@ -359,15 +359,12 @@ export function useChatProviderState({
     if (isMember) {
       return MEMBER_PERMISSION_MODES;
     }
-    if (fixedPermissionMode) {
-      return [fixedPermissionMode];
-    }
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
     if (capabilityModes && capabilityModes.length > 0) {
       return capabilityModes as PermissionMode[];
     }
     return FALLBACK_PERMISSION_MODES[targetProvider] ?? ['default'];
-  }, [fixedPermissionMode, isMember, providerCapabilities]);
+  }, [isMember, providerCapabilities]);
 
   const getDefaultPermissionModeForProvider = useCallback((targetProvider: LLMProvider): PermissionMode => {
     const modes = getPermissionModesForProvider(targetProvider);
@@ -771,19 +768,22 @@ export function useChatProviderState({
     const pickedInThisChat = selectedSessionId ? null : pickedPermissionModesRef.current.get(provider) ?? null;
     const savedMode = [
       sessionSavedMode,
-      pickedInThisChat,
-      // Above what the project last ran with and above an older pick: the
-      // mode chosen in Settings is the one every chat is meant to start in.
-      settingsPermissionMode,
-      activeProjectSelection?.permissionMode,
-      providerSavedMode,
+      ...(hasOwnPermissionMode ? [] : [
+        pickedInThisChat,
+        // Above what the project last ran with and above an older pick: the
+        // mode chosen in Settings is the one every chat is meant to start in.
+        settingsPermissionMode,
+        activeProjectSelection?.permissionMode,
+        providerSavedMode,
+      ]),
     ].find(
       (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
     );
-    setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
+    setPermissionMode(savedMode ?? (hasOwnPermissionMode ? 'default' : getDefaultPermissionModeForProvider(provider)));
   }, [
     selectedSessionId,
     provider,
+    hasOwnPermissionMode,
     settingsPermissionMode,
     // A New Session click ends the chat a pick was made in, and with it the
     // pick's place above the Settings mode.
@@ -798,9 +798,8 @@ export function useChatProviderState({
   ]);
 
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
-    // A member's mode is fixed, and saving one is refused. The assistant's is
-    // fixed too, and must not become the mode other sessions start with.
-    if (isMember || fixedPermissionMode) {
+    // A member's mode is fixed, and saving one is refused.
+    if (isMember) {
       return;
     }
     // A new chat that already has its id but no selected session yet records
@@ -816,13 +815,16 @@ export function useChatProviderState({
     // Persist per provider as well as per session: a brand-new chat has no
     // session id yet, and the per-provider key keeps the choice sticky when
     // the real id arrives (and for future sessions of this provider).
-    localStorage.setItem(lastModeKey, nextMode);
-    clearProjectSelectionField(provider, 'permissionMode');
+    // Not for a session whose mode is its own: others must not start with it.
     // Every chat has a map of its own, so this one names the chat the pick is
     // for, also after the user has moved on to another.
     const chatPicks = pickedPermissionModesRef.current;
     const previousPick = chatPicks.get(provider);
-    chatPicks.set(provider, nextMode);
+    if (!hasOwnPermissionMode) {
+      localStorage.setItem(lastModeKey, nextMode);
+      clearProjectSelectionField(provider, 'permissionMode');
+      chatPicks.set(provider, nextMode);
+    }
     if (!target) {
       return;
     }
@@ -848,7 +850,8 @@ export function useChatProviderState({
         return;
       }
       // The restore effect falls back to both keys, so both go back.
-      for (const [key, previous] of [[storageKey, previousStoredMode], [lastModeKey, previousLastMode]] as const) {
+      const changedKeys = [[storageKey, previousStoredMode], ...(hasOwnPermissionMode ? [] : [[lastModeKey, previousLastMode]])] as Array<[string, string | null]>;
+      for (const [key, previous] of changedKeys) {
         if (localStorage.getItem(key) !== nextMode) {
           continue;
         }
@@ -861,7 +864,7 @@ export function useChatProviderState({
       // The pick this tab remembers goes back too, or the next restore would
       // bring the refused mode in again. Only in the chat it was made in: a
       // new chat opened since may hold a pick of the same mode.
-      if (chatPicks.get(provider) === nextMode) {
+      if (!hasOwnPermissionMode && chatPicks.get(provider) === nextMode) {
         if (previousPick) {
           chatPicks.set(provider, previousPick);
         } else {
@@ -893,7 +896,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [clearProjectSelectionField, fixedPermissionMode, isComposerTarget, isMember, provider, trackSessionSave]);
+  }, [clearProjectSelectionField, hasOwnPermissionMode, isComposerTarget, isMember, provider, trackSessionSave]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);

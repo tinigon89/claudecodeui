@@ -19,7 +19,8 @@ export default function AssistantRememberedPanel() {
         </Button>
       )}
       <p className="text-xs text-muted-foreground">
-        Trong lúc đó vẫn hỏi khi xóa hẳn, gửi mail, push, deploy, hoặc đọc file bí mật.
+        Trong lúc đó vẫn hỏi khi xóa hẳn, gửi mail, push, deploy, hoặc đọc file bí mật. Muốn ít hỏi
+        lâu dài thì đổi chế độ ở khung chat; nút này dành cho Default Mode và Accept Edits.
       </p>
       {state.remembered.length > 0 && <h3 className="pt-2 text-sm font-medium">{`Không cần hỏi lại (${state.remembered.length})`}</h3>}
       <ul className="space-y-1">

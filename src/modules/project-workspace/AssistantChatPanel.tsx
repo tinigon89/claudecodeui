@@ -44,7 +44,7 @@ export default function AssistantChatPanel({
       showThinking={showThinking}
       sendByCtrlEnter={sendByCtrlEnter}
       steerByDefault={steerByDefault}
-      fixedPermissionMode="default"
+      hasOwnPermissionMode
       onVoiceInput={onVoiceInput}
       spokenMessage={spokenMessage}
     />

@@ -8,7 +8,7 @@ import type { PendingPermissionRequest } from '@/shared/types';
 
 /**
  * The assistant's conversation is the ordinary chat with two differences: the
- * server decides what may be remembered, and its permission mode never changes.
+ * server decides what may be remembered, and its permission mode is its own.
  */
 
 vi.mock('@/shared/api', () => {
@@ -20,7 +20,7 @@ vi.mock('@/shared/api', () => {
       models: none, sessionActiveModel: none, setSessionActiveModel: none, setSessionActiveEffort: none,
       setSessionActivePermissionMode: none, projectSelection: none, createModel: none, updateModel: none, removeModel: none,
       capabilities: () => okJson({ success: true, data: { providers: [
-        { provider: 'claude', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'default' },
+        { provider: 'claude', permissionModes: ['default', 'auto', 'bypassPermissions'], defaultPermissionMode: 'default' },
       ] } }),
     },
   } };
@@ -70,14 +70,14 @@ test('the assistant can be told what to do instead when it is denied', () => {
   assert.match(decision.message, /chỉ xem thôi/);
 });
 
-test('a fixed mode ignores the last one picked elsewhere, and does not become it', async () => {
+test('a mode of its own ignores the last one picked elsewhere, can be changed, and does not become theirs', async () => {
   localStorage.setItem('permissionMode-last-claude', 'bypassPermissions');
   const selectedSession = { id: 'own', __provider: 'claude' as const };
-  const { result } = renderHook(() => useChatProviderState({ selectedSession, selectedProject: null, fixedPermissionMode: 'default' }));
-  await waitFor(() => assert.deepEqual(result.current.availablePermissionModes, ['default']));
+  const { result } = renderHook(() => useChatProviderState({ selectedSession, selectedProject: null, hasOwnPermissionMode: true }));
+  await waitFor(() => assert.ok(result.current.availablePermissionModes.includes('auto')));
   assert.equal(result.current.permissionMode, 'default');
-  act(() => result.current.selectPermissionMode('bypassPermissions'));
-  assert.equal(result.current.permissionMode, 'default');
+  act(() => result.current.selectPermissionMode('auto'));
+  assert.equal(result.current.permissionMode, 'auto');
   assert.equal(localStorage.getItem('permissionMode-last-claude'), 'bypassPermissions');
 });
 

@@ -192,6 +192,14 @@ function spawnVoiceServer(executable: string) {
   };
 }
 
+const readPermissionMode = (sessionId: string | undefined): string | null =>
+  (sessionId ? sessionsDb.getSessionById(sessionId)?.permission_mode : null) || null;
+
+const readUnwatchedMode = (sessionId: string): string => {
+  const mode = readPermissionMode(sessionId);
+  return mode && mode !== 'bypassPermissions' ? mode : 'default';
+};
+
 /**
  * Used by the server entrypoint: connects the assistant's services to the
  * database, the provider runtimes and the chat runs. `start` begins watching;
@@ -289,6 +297,9 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
     createSession() {
       const { workspace } = prepareWorkspace();
       const { sessionId } = sessionsService.createAppSession('claude', workspace, ASSISTANT_NAME);
+      // How much it may do is chosen for the assistant, not for one conversation with it.
+      const mode = readPermissionMode(chat.current()?.sessionId);
+      if (mode) sessionsDb.setSessionPermissionMode(sessionId, mode);
       // A name given by hand is not replaced by the title Claude makes up.
       sessionsService.renameSessionById(sessionId, ASSISTANT_NAME);
       return sessionId;
@@ -298,9 +309,14 @@ export function createAssistantModule(deps: { runtime: ProviderRuntimeGateway })
       sessionId,
       userId: userDb.getFirstUser()?.id ?? null,
       content,
-      // Never the bypass mode a session may have been used with: nobody is watching this turn.
+      // Another project's session asks; the assistant itself goes on in the mode chosen for it,
+      // but never in bypass: nobody is watching this turn, and it may carry other people's words.
       // Only for this turn, so the user finds the session in the mode they left it in.
-      turnOptions: { permissionMode: 'default', enforcePermissionMode: true, assistantAutomatic: automatic },
+      turnOptions: {
+        permissionMode: automatic ? readUnwatchedMode(sessionId) : 'default',
+        enforcePermissionMode: true,
+        assistantAutomatic: automatic,
+      },
     }, { runtime: deps.runtime }),
     describe,
     readRunResult(sessionId) {

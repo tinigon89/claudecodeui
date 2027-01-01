@@ -15,7 +15,7 @@ import type { AnyRecord, AssistantRun, AssistantToolVerdict, NormalizedMessage, 
 
 /**
  * The assistant's own session: every tool call passes its gate first, and
- * nothing in the user's settings or the composer can switch that off.
+ * nothing but the mode chosen for that session itself can switch that off.
  */
 
 const SESSION_ID = 'app-assistant-session';
@@ -80,11 +80,46 @@ const callHook = (sdk: AnyRecord, toolName: string, id = 't1') =>
 const askUser = (sdk: AnyRecord, toolName: string, id = 't1') =>
   sdk.canUseTool(toolName, { command: 'npm test' }, { toolUseID: id }) as Promise<AnyRecord>;
 
-test('no mode or tool list from the composer applies to the assistant', () => {
+test('the assistant runs in the mode chosen for it, by name, and keeps the blocked tools blocked', () => {
+  const { run } = createAssistantRun(() => 'ask');
+  const map = (permissionMode?: string) => mapCliOptionsToSDK({
+    assistantRun: run,
+    permissionMode,
+    toolsSettings: { allowedTools: ['Bash'], disallowedTools: ['WebSearch'], skipPermissions: true },
+  });
+  for (const mode of ['auto', 'acceptEdits', 'bypassPermissions']) {
+    assert.equal(map(mode).permissionMode, mode);
+    assert.deepEqual(map(mode).allowedTools, []);
+    assert.deepEqual(map(mode).disallowedTools, ['mcp__cloudcli-browser', 'WebSearch']);
+  }
+  // The switch for other chats does not turn this one's questions off.
+  assert.equal(map().permissionMode, 'default');
+});
+
+test('the gate is told the mode Claude Code is in, and in bypass what it leaves alone runs', async () => {
+  const modes: unknown[] = [];
+  const { run } = createAssistantRun(() => 'default');
+  const { checkTool } = run;
+  run.checkTool = (toolName, input, cwd, mode) => { modes.push(mode); return checkTool(toolName, input, cwd, mode); };
+  const hook = (sdk: AnyRecord, permission_mode: string) =>
+    sdk.hooks.PreToolUse[0].hooks[0]({ tool_name: 'Bash', tool_input: {}, tool_use_id: 't1', permission_mode });
+
+  // A plan that was approved goes on in another mode than the turn began with.
+  await withRun({ assistantRun: run, permissionMode: 'plan' }, async (sdk) => {
+    assert.deepEqual(await hook(sdk, 'default'), {});
+  });
+  await withRun({ assistantRun: run, permissionMode: 'bypassPermissions' }, async (sdk) => {
+    await hook(sdk, 'default');
+    assert.equal((await askUser(sdk, 'Bash')).behavior, 'allow');
+  });
+  assert.deepEqual(modes, ['default', 'bypassPermissions', 'bypassPermissions']);
+});
+
+test('in default mode no tool list from the composer applies to the assistant', () => {
   const { run } = createAssistantRun(() => 'ask');
   const sdk = mapCliOptionsToSDK({
     assistantRun: run,
-    permissionMode: 'bypassPermissions',
+    permissionMode: 'default',
     toolsSettings: { allowedTools: ['Bash'], disallowedTools: ['Read'], skipPermissions: true },
   });
   assert.equal(sdk.permissionMode, 'default');

@@ -145,6 +145,19 @@ test('the conversation and every fork of it run under the gate, other sessions d
   });
 });
 
+test('a new conversation goes on in the mode chosen for the last one', { concurrency: false }, async () => {
+  await withModule(async ({ state, waitFor, say }) => {
+    say({ type: 'open-chat' });
+    await waitFor(() => state().chat !== null);
+    const { sessionId } = state().chat!;
+    assert.ok(!sessionsDb.getSessionById(sessionId)?.permission_mode, 'nothing is chosen for the user');
+    sessionsDb.setSessionPermissionMode(sessionId, 'auto');
+    say({ type: 'new-chat' });
+    await waitFor(() => state().chat!.sessionId !== sessionId);
+    assert.equal(sessionsDb.getSessionById(state().chat!.sessionId)?.permission_mode, 'auto');
+  });
+});
+
 test('a real link into another folder is followed before a file is read', { concurrency: false }, async () => {
   await withModule(async ({ state, waitFor, say, assistant }) => {
     say({ type: 'open-chat' });

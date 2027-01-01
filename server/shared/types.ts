@@ -2124,7 +2124,11 @@ export type AssistantToolVerdict = {
  * once per process, because a server instance serves only one.
  */
 export type AssistantRun = {
-  checkTool(toolName: string, input: unknown, cwd?: string): AssistantToolVerdict;
+  /**
+   * `mode` is the permission mode the process is in at that moment. In any but
+   * `default` most of the deciding is left to Claude Code (`default` verdict).
+   */
+  checkTool(toolName: string, input: unknown, cwd?: string, mode?: string): AssistantToolVerdict;
   /** Called when the turn's answer is complete: what goes on after it is nobody's request. */
   endTurn(): void;
   createMcpServers(): AnyRecord;
