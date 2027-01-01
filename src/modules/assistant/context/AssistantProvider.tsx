@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useAssistantChats } from '@/modules/assistant/hooks/useAssistantChats';
 import {
   getAssistantDeviceId,
   getDefaultDeviceName,
@@ -11,7 +12,7 @@ import { speakVietnamese, stopVietnameseSpeech, unlockVietnameseSpeech } from '@
 import { useAuth, useIsMember } from '@/modules/auth';
 import { buildWebSocketUrl } from '@/shared/context/WebSocketContext';
 import { setAssistantVoiceActive } from '@/shared/spokenSessionNames';
-import type { AssistantFrame, AssistantState } from '@/shared/types';
+import type { AssistantChat, AssistantFrame, AssistantState } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { setAssistantVoice } from '@/shared/voiceConfig';
 
@@ -52,7 +53,16 @@ type AssistantContextType = {
   readSummary: () => void;
   setVoice: (voice: string) => void;
   previewVoice: (voice: string) => void;
-  /** Starts the conversation when there is none yet; it arrives with the next state. */
+  /** The conversation with the assistant this browser talks to; the others are in `state.chats`. */
+  chat: AssistantChat | null;
+  selectChat: (number: number) => void;
+  /** Assistants that finished while the user looked elsewhere. */
+  unseenChatNumbers: number[];
+  /** Another assistant, for when those there are busy. It is selected once it is there. */
+  addChat: () => void;
+  /** Takes an assistant off the page; its conversation stays in its project. */
+  closeChat: (sessionId: string) => void;
+  /** Starts the first conversation when there is none yet; it arrives with the next state. */
   openChat: () => void;
   /** Leaves the current conversation, which stays in its project, for an empty one. */
   startNewChat: () => void;
@@ -116,7 +126,8 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
   // Tells a call that it is the user's turn again.
   const [repliesRead, setRepliesRead] = useState(0);
   const deviceId = getAssistantDeviceId();
-  const viewingSessionId = isPageOpen ? state?.chat?.sessionId ?? null : openSessionId;
+  const { chat, unseenNumbers, selectChat, selectNextAdded } = useAssistantChats(state?.chats, isPageOpen);
+  const viewingSessionId = isPageOpen ? chat?.sessionId ?? null : openSessionId;
 
   const send = useCallback((message: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -331,18 +342,29 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
     setVoice: (voice) => send({ type: 'set-voice', voice }),
     previewVoice: (voice) => send({ type: 'preview-voice', voice }),
     openChat: () => send({ type: 'open-chat' }),
-    startNewChat: () => send({ type: 'new-chat' }),
-    speakNextReply: () => send({ type: 'speak-next-reply' }),
+    chat,
+    selectChat,
+    unseenChatNumbers: unseenNumbers,
+    addChat: () => {
+      selectNextAdded();
+      send({ type: 'add-chat' });
+    },
+    closeChat: (sessionId) => send({ type: 'close-chat', sessionId }),
+    startNewChat: () => send({ type: 'new-chat', sessionId: chat?.sessionId }),
+    speakNextReply: () => send({ type: 'speak-next-reply', sessionId: chat?.sessionId }),
     forgetRemembered: (id) => send({ type: 'forget-remembered', id }),
     pauseAsking: () => send({ type: 'pause-asking' }),
     resumeAsking: () => send({ type: 'resume-asking' }),
     isSpeaking: speakingCount > 0,
     repliesRead,
-    startCall: () => send({ type: 'start-call' }),
+    startCall: () => send({ type: 'start-call', sessionId: chat?.sessionId }),
     endCall: () => send({ type: 'end-call' }),
     speakHere: (text) => void speak(text, state?.voice ?? null),
     stopSpeaking: stopVietnameseSpeech,
-  }), [audioReady, connected, deviceId, repliesRead, send, speak, speakingCount, speechProblem, state, unlock]);
+  }), [
+    audioReady, chat, connected, deviceId, repliesRead, selectChat, selectNextAdded, send, speak, speakingCount, speechProblem,
+    state, unlock, unseenNumbers,
+  ]);
 
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }

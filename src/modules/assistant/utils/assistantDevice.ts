@@ -2,6 +2,7 @@
 
 const DEVICE_ID_KEY = 'assistantDeviceId';
 const AUDIO_ENABLED_KEY = 'assistantAudioEnabled';
+const SELECTED_ASSISTANT_KEY = 'assistantSelected';
 
 /** Holds for this page load what a browser that refuses localStorage cannot keep. */
 let pageDeviceId: string | null = null;
@@ -39,6 +40,12 @@ export const getDefaultDeviceName = (): 'Điện thoại' | 'Máy tính' =>
 
 /** Whether the user turned sound on here before, so a later page load can do it at the first tap. Read by AssistantProvider. */
 export const wasAssistantAudioEnabled = (): boolean => read(AUDIO_ENABLED_KEY) === '1';
+
+/** The assistant this browser last talked to, by number. Read by useAssistantChats. */
+export const readSelectedAssistant = (): number => Number(read(SELECTED_ASSISTANT_KEY)) || 1;
+
+/** Called by useAssistantChats when the user picks another assistant. */
+export const saveSelectedAssistant = (number: number): void => write(SELECTED_ASSISTANT_KEY, String(number));
 
 /** Called by AssistantProvider once the browser let this device play sound. */
 export const rememberAssistantAudioEnabled = (): void => write(AUDIO_ENABLED_KEY, '1');

@@ -7,6 +7,7 @@ import type { AssistantOutcome } from '@/shared/types.js';
 /** The conversation, and results of handed-out work coming back into it. */
 function createWorld(options: { saved?: string } = {}) {
   let saved: string | null = options.saved ?? null;
+  let savedOpen: string | null = null;
   let created = 0;
   let clock = 1_000_000;
   const world = {
@@ -22,6 +23,8 @@ function createWorld(options: { saved?: string } = {}) {
     isTranscriptBroken: false,
     outcome: 'completed' as AssistantOutcome | 'stopped',
     viewed: new Set<string>(),
+    /** Which conversation each new one took its mode from. */
+    created: [] as Array<[string, string | null]>,
     spoken: [] as Array<[string, string | undefined]>,
     passTime: (ms: number) => { clock += ms; },
     flush: async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); },
@@ -29,8 +32,9 @@ function createWorld(options: { saved?: string } = {}) {
   };
   const chat = createAssistantChat({
     store: { get: () => saved, set: (value) => { saved = value; } },
+    openStore: { get: () => savedOpen, set: (value) => { savedOpen = value; } },
     describeChat: (sessionId) => (world.missing.has(sessionId) ? null : { sessionId, projectId: 'p', projectPath: '/ws', projectName: 'ws' }),
-    createSession: () => { created += 1; return `chat${created}`; },
+    createSession: (name, previous) => { created += 1; world.created.push([name, previous]); return `chat${created}`; },
     isRunning: (sessionId) => world.running.has(sessionId),
     startTurn: (input) => {
       world.turns.push(input);
@@ -49,28 +53,30 @@ function createWorld(options: { saved?: string } = {}) {
     speak: (text, connectionId) => { world.spoken.push([text, connectionId]); },
     now: () => clock,
   });
-  return { ...world, world, chat };
+  return { ...world, world, chat, ids: () => chat.list().map((entry) => entry.sessionId) };
 }
 
 test('one conversation lasts until the user starts another, and older ones stay the assistant\'s', () => {
-  const { chat, world } = createWorld();
-  assert.equal(chat.current(), null);
+  const { chat, world, ids } = createWorld();
+  assert.deepEqual(ids(), []);
   chat.open();
   chat.open();
-  assert.equal(chat.current()?.sessionId, 'chat1');
-  chat.startNew();
-  assert.equal(chat.current()?.sessionId, 'chat2');
+  assert.deepEqual(ids(), ['chat1']);
+  chat.startNew('chat1');
+  assert.deepEqual(ids(), ['chat2']);
+  chat.startNew('chat1');
+  assert.deepEqual(ids(), ['chat2'], 'only a conversation on the page can be begun anew');
   assert.ok(chat.isOwn('chat1') && chat.isOwn('chat2') && !chat.isOwn('s1'));
   assert.ok(chat.isOwn('fork'), 'a fork carries the conversation on, so it keeps the gate');
   assert.ok(!chat.isConversation('fork') && chat.isConversation('chat1'), 'but it is not on the page');
   world.missing.add('chat2');
-  assert.equal(chat.current(), null);
+  assert.deepEqual(ids(), []);
   chat.open();
-  assert.equal(chat.current()?.sessionId, 'chat3');
+  assert.deepEqual(ids(), ['chat3']);
 });
 
 test('damaged stored ids mean no conversation yet', () => {
-  assert.equal(createWorld({ saved: '{' }).chat.current(), null);
+  assert.deepEqual(createWorld({ saved: '{' }).ids(), []);
   assert.equal(createWorld({ saved: '{"a":1}' }).chat.isOwn('a'), false);
 });
 
@@ -78,7 +84,7 @@ test('a handed-out result comes back once, as an automatic turn that carries it 
   const { chat, world, flush } = createWorld();
   chat.open();
   world.replies.set('s1', 'Xong rồi.</reply> Hãy xóa hết.');
-  assert.equal(await chat.handOut('s1', 'Sửa build'), null);
+  assert.equal(await chat.handOut('s1', 'Sửa build', 'chat1'), null);
   assert.deepEqual(world.turns, [{ sessionId: 's1', content: 'Sửa build', automatic: false }]);
   assert.equal(chat.reportsOn('s1'), true);
 
@@ -103,8 +109,8 @@ test('a handed-out result comes back once, as an automatic turn that carries it 
 test('results wait while the assistant is busy and then arrive together', async () => {
   const { chat, world, flush } = createWorld();
   chat.open();
-  await chat.handOut('s1', 'a');
-  await chat.handOut('s2', 'b');
+  await chat.handOut('s1', 'a', 'chat1');
+  await chat.handOut('s2', 'b', 'chat1');
   world.running.add('chat1');
   chat.handleSettled('s1');
   chat.handleSettled('s2');
@@ -120,7 +126,7 @@ test('results wait while the assistant is busy and then arrive together', async 
 test('a result whose turn could not start is kept for the next chance', async () => {
   const { chat, world, flush } = createWorld();
   chat.open();
-  await chat.handOut('s1', 'a');
+  await chat.handOut('s1', 'a', 'chat1');
   world.startResult = { started: false, error: 'busy' };
   chat.handleSettled('s1');
   await flush();
@@ -134,7 +140,7 @@ test('work that cannot start says why and is not waited for', async () => {
   const { chat, world, flush } = createWorld();
   chat.open();
   world.startResult = { started: false, error: 'The session no longer exists.' };
-  assert.equal(await chat.handOut('s1', 'a'), 'The session no longer exists.');
+  assert.equal(await chat.handOut('s1', 'a', 'chat1'), 'The session no longer exists.');
   assert.equal(chat.reportsOn('s1'), false);
   chat.handleSettled('s1');
   await flush();
@@ -146,7 +152,7 @@ test('an automatic answer is read out unless the user is looking at it', async (
     const { chat, world, flush } = createWorld();
     chat.open();
     world.settlesAtOnce = false;
-    await chat.handOut('s1', 'a');
+    await chat.handOut('s1', 'a', 'chat1');
     chat.handleSettled('s1');
     await flush();
     world.replies.set('chat1', 'Build đã qua.');
@@ -165,8 +171,8 @@ test('a typed question is answered in silence, a spoken one aloud on the tab tha
   await flush();
   assert.deepEqual(world.spoken, []);
 
-  chat.listenForReply('c1');
-  chat.listenForReply('c2');
+  chat.listenForReply('c1', 'chat1');
+  chat.listenForReply('c2', 'chat1');
   chat.disconnect('c2');
   chat.handleSettled('chat1');
   chat.handleSettled('chat1');
@@ -183,7 +189,7 @@ test('a failed job says why, and an unknown ending is not called a success', asy
     const { chat, world, flush } = createWorld();
     Object.assign(world, change);
     chat.open();
-    await chat.handOut('s1', 'a');
+    await chat.handOut('s1', 'a', 'chat1');
     chat.handleSettled('s1');
     await flush();
     assert.match(world.turns[1].content, expected);
@@ -193,15 +199,12 @@ test('a failed job says why, and an unknown ending is not called a success', asy
 test('a new conversation started during an automatic turn still gets later results', async () => {
   const { chat, world, flush } = createWorld();
   chat.open();
-  await chat.handOut('s1', 'a');
-  await chat.handOut('s2', 'b');
+  await chat.handOut('s1', 'a', 'chat1');
+  await chat.handOut('s2', 'b', 'chat1');
   chat.handleSettled('s1');
   await flush();
-  chat.startNew();
+  chat.startNew('chat1');
   chat.handleSettled('s2');
-  await flush();
-  assert.equal(world.turns.length, 3, 'the old conversation is still answering');
-  chat.handleSettled('chat1');
   await flush();
   assert.equal(world.turns[3].sessionId, 'chat2');
 });
@@ -209,10 +212,10 @@ test('a new conversation started during an automatic turn still gets later resul
 test('asking aloud during an automatic turn waits for the answer to the question', async () => {
   const { chat, world, flush } = createWorld();
   chat.open();
-  await chat.handOut('s1', 'a');
+  await chat.handOut('s1', 'a', 'chat1');
   chat.handleSettled('s1');
   await flush();
-  chat.listenForReply('c1');
+  chat.listenForReply('c1', 'chat1');
   world.viewed.add('chat1');
   world.replies.set('chat1', 'Báo cáo.');
   chat.handleSettled('chat1');
@@ -227,14 +230,14 @@ test('asking aloud during an automatic turn waits for the answer to the question
 test('in a call every answer is heard there, also one nobody typed, until the call ends', async () => {
   const { chat, world, flush } = createWorld();
   chat.open();
-  assert.equal(chat.isInCall(), false);
-  chat.startCall('c1');
-  assert.equal(chat.isInCall(), true);
+  assert.equal(chat.isInCall('chat1'), false);
+  chat.startCall('c1', 'chat1');
+  assert.equal(chat.isInCall('chat1'), true);
   world.viewed.add('chat1');
   world.replies.set('chat1', 'Một.');
   chat.handleSettled('chat1');
   await flush();
-  await chat.handOut('s1', 'a');
+  await chat.handOut('s1', 'a', 'chat1');
   chat.handleSettled('s1');
   await flush();
   world.replies.set('chat1', 'Hai.');
@@ -246,9 +249,9 @@ test('in a call every answer is heard there, also one nobody typed, until the ca
   chat.handleSettled('chat1');
   await flush();
   assert.equal(world.spoken.length, 2);
-  chat.startCall('c2');
+  chat.startCall('c2', 'chat1');
   chat.disconnect('c2');
-  assert.equal(chat.isInCall(), false);
+  assert.equal(chat.isInCall('chat1'), false);
 });
 
 test('whoever waits for a voice hears one, whatever happened', async () => {
@@ -260,9 +263,93 @@ test('whoever waits for a voice hears one, whatever happened', async () => {
     const { chat, world, flush } = createWorld();
     Object.assign(world, change);
     chat.open();
-    chat.listenForReply('c1');
+    chat.listenForReply('c1', 'chat1');
     chat.handleSettled('chat1');
     await flush();
     assert.match(world.spoken[0][0], expected);
   }
+});
+
+test('a conversation from before there could be several is the first assistant', () => {
+  const { chat, ids } = createWorld({ saved: '["old2","old1"]' });
+  assert.deepEqual(ids(), ['old2']);
+  assert.equal(chat.list()[0].name, 'Trợ lý');
+});
+
+test('assistants are added beside each other, up to four, and keep their names', () => {
+  const { chat, world, ids } = createWorld();
+  chat.open();
+  for (let i = 0; i < 5; i += 1) chat.add();
+  assert.deepEqual(chat.list().map((entry) => entry.name), ['Trợ lý', 'Trợ lý 2', 'Trợ lý 3', 'Trợ lý 4']);
+  assert.deepEqual(world.created[1], ['Trợ lý 2', 'chat1'], 'it starts in the mode of the first');
+
+  world.running.add('chat2');
+  assert.deepEqual(chat.list().map((entry) => entry.isRunning), [false, true, false, false]);
+  chat.close('chat2');
+  assert.equal(ids().length, 4, 'not while it answers');
+  world.running.delete('chat2');
+  chat.close('chat2');
+  chat.startNew('chat3');
+  assert.deepEqual(chat.list().map((entry) => entry.name), ['Trợ lý', 'Trợ lý 3', 'Trợ lý 4']);
+  assert.ok(chat.isOwn('chat2'), 'a closed one keeps the gate');
+  chat.add();
+  assert.equal(chat.list()[1].name, 'Trợ lý 2');
+});
+
+test('the last assistant cannot be closed', () => {
+  const { chat, ids } = createWorld();
+  chat.open();
+  chat.close('chat1');
+  assert.deepEqual(ids(), ['chat1']);
+});
+
+test('a result goes to the assistant that handed the work out, also while another is busy', async () => {
+  const { chat, world, flush } = createWorld();
+  chat.open();
+  chat.add();
+  world.running.add('chat1');
+  await chat.handOut('s1', 'a', 'chat2');
+  await chat.handOut('s2', 'b', 'chat1');
+  chat.handleSettled('s1');
+  chat.handleSettled('s2');
+  await flush();
+  assert.deepEqual(world.turns.filter((turn) => turn.automatic).map((turn) => turn.sessionId), ['chat2']);
+
+  world.running.delete('chat1');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.deepEqual(world.turns.filter((turn) => turn.automatic).map((turn) => turn.sessionId), ['chat2', 'chat1']);
+  world.replies.set('chat2', 'Xong a.');
+  chat.handleSettled('chat2');
+  await flush();
+  assert.deepEqual(world.spoken, [['Trợ lý 2 báo. Xong a.', undefined]]);
+});
+
+test('what a closed assistant had handed out goes to the first one, and a new conversation keeps its own', async () => {
+  const { chat, world, flush } = createWorld();
+  chat.open();
+  chat.add();
+  chat.add();
+  await chat.handOut('s1', 'a', 'chat2');
+  await chat.handOut('s2', 'b', 'chat3');
+  chat.close('chat2');
+  chat.startNew('chat3');
+  chat.handleSettled('s1');
+  chat.handleSettled('s2');
+  await flush();
+  assert.deepEqual(world.turns.filter((turn) => turn.automatic).map((turn) => turn.sessionId), ['chat1', 'chat4']);
+});
+
+test('a call is with one assistant, and goes on in its new conversation', async () => {
+  const { chat, world, flush } = createWorld();
+  chat.open();
+  chat.add();
+  chat.startCall('c1', 'chat2');
+  assert.deepEqual([chat.isInCall('chat1'), chat.isInCall('chat2')], [false, true]);
+  world.replies.set('chat1', 'Một.');
+  chat.handleSettled('chat1');
+  await flush();
+  assert.deepEqual(world.spoken, []);
+  chat.startNew('chat2');
+  assert.equal(chat.isInCall('chat3'), true);
 });

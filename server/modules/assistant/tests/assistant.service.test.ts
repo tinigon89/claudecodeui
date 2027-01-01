@@ -26,17 +26,19 @@ function createWorld(t: TestContext) {
 
   /** The user's own conversation is session `own`; `handed` was given out by the assistant. */
   const chatCalls: string[] = [];
-  const CHAT = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'ws' };
+  const CHAT = { number: 1, name: 'Trợ lý', isRunning: false, sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'ws' };
 
   const service = createAssistantService({
     chat: {
-      current: () => (chatCalls.includes('open') ? CHAT : null),
+      list: () => (chatCalls.includes('open') ? [CHAT] : []),
       open: () => { chatCalls.push('open'); },
-      startNew: () => { chatCalls.push('new'); },
+      startNew: (id) => { chatCalls.push(`new ${id}`); },
+      add: () => { chatCalls.push('add'); },
+      close: (id) => { chatCalls.push(`close ${id}`); },
       isConversation: (sessionId) => sessionId === 'own',
       reportsOn: (sessionId) => sessionId === 'handed',
-      listenForReply: (id) => { chatCalls.push(`listen ${id}`); },
-      startCall: (id) => { chatCalls.push(`call ${id}`); },
+      listenForReply: (id, chat) => { chatCalls.push(`listen ${id} ${chat}`); },
+      startCall: (id, chat) => { chatCalls.push(`call ${id} ${chat}`); },
       endCall: (id) => { chatCalls.push(`hang up ${id}`); },
       disconnect: (id) => { chatCalls.push(`left ${id}`); },
     },
@@ -425,15 +427,17 @@ test('the voice list appears when the voice server is up, and goes when it is no
 test('the conversation with the assistant opens on request and is part of the state', (t) => {
   const { service, connect, state, chatCalls } = createWorld(t);
   connect('c1');
-  assert.equal(state().chat, null);
+  assert.deepEqual(state().chats, []);
   service.receive('c1', { type: 'open-chat' });
-  assert.equal(state().chat?.sessionId, 'own');
-  service.receive('c1', { type: 'new-chat' });
-  service.receive('c1', { type: 'speak-next-reply' });
-  service.receive('c1', { type: 'start-call' });
+  assert.equal(state().chats[0]?.sessionId, 'own');
+  service.receive('c1', { type: 'add-chat' });
+  service.receive('c1', { type: 'new-chat', sessionId: 'own' });
+  service.receive('c1', { type: 'close-chat', sessionId: 'two' });
+  service.receive('c1', { type: 'speak-next-reply', sessionId: 'own' });
+  service.receive('c1', { type: 'start-call', sessionId: 'two' });
   service.receive('c1', { type: 'end-call' });
   service.disconnect('c1');
-  assert.deepEqual(chatCalls, ['open', 'new', 'listen c1', 'call c1', 'hang up c1', 'left c1']);
+  assert.deepEqual(chatCalls, ['open', 'add', 'new own', 'close two', 'listen c1 own', 'call c1 two', 'hang up c1', 'left c1']);
 });
 
 test('what was remembered is listed and can be forgotten', (t) => {

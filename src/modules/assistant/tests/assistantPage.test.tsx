@@ -19,6 +19,9 @@ const actions = {
   setVoice: vi.fn(),
   previewVoice: vi.fn(),
   openChat: vi.fn(),
+  selectChat: vi.fn(),
+  addChat: vi.fn(),
+  closeChat: vi.fn(),
   startNewChat: vi.fn(),
   speakNextReply: vi.fn(),
   forgetRemembered: vi.fn(),
@@ -57,7 +60,7 @@ const DEVICES = [
   { deviceId: 'd2', name: 'Điện thoại', selected: false, connected: false, audioReady: false },
 ];
 
-const CHAT = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'my-agents' };
+const CHAT = { number: 1, name: 'Trợ lý', isRunning: false, sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'my-agents' };
 /** Stands for the chat; its button is the microphone. */
 const renderChat = (chat: { sessionId: string }, { onVoiceInput }: { onVoiceInput: () => void }) => (
   <button type="button" onClick={onVoiceInput}>{`chat ${chat.sessionId}`}</button>
@@ -66,8 +69,10 @@ const renderChat = (chat: { sessionId: string }, { onVoiceInput }: { onVoiceInpu
 const show = (state: Partial<AssistantState> = {}, rest: Record<string, unknown> = {}) => {
   assistant = {
     ...actions,
-    state: { board: EMPTY, devices: DEVICES, voiceEnabled: true, voices: VOICES, voice: null, chat: CHAT, remembered: [], ...state },
+    state: { board: EMPTY, devices: DEVICES, voiceEnabled: true, voices: VOICES, voice: null, chats: [CHAT], remembered: [], ...state },
     connected: true,
+    chat: (state.chats ?? [CHAT])[0] ?? null,
+    unseenChatNumbers: [],
     deviceId: 'd1',
     audioReady: true,
     speechProblem: null,
@@ -312,13 +317,13 @@ test('the conversation is on the page, and is asked for when there is none yet',
   assert.equal(actions.openChat.mock.calls.length, 0);
   view.unmount();
 
-  const { view: empty } = show({ chat: null });
+  const { view: empty } = show({ chats: [] });
   assert.ok(isShown('Đang mở cuộc trò chuyện…'));
   assert.equal(actions.openChat.mock.calls.length, 1);
   empty.unmount();
 
   actions.openChat.mockClear();
-  show({ chat: null }, { connected: false });
+  show({ chats: [] }, { connected: false });
   assert.equal(actions.openChat.mock.calls.length, 0);
 });
 
@@ -365,4 +370,43 @@ test('questions can be paused from the board, and the page says so while they ar
   assert.equal(screen.queryByRole('button', { name: 'Không hỏi trong 30 phút' }) === null, true);
   press('Hỏi lại ngay');
   assert.equal(actions.resumeAsking.mock.calls.length, 1);
+});
+
+const SECOND = { ...CHAT, number: 2, name: 'Trợ lý 2', isRunning: true, sessionId: 'own2' };
+
+test('one assistant has no tabs, and another can be added beside it', () => {
+  show();
+  assert.equal(screen.queryByRole('tablist'), null);
+  press('Thêm trợ lý');
+  assert.equal(actions.addChat.mock.calls.length, 1);
+});
+
+test('each assistant has a tab that says what it is doing, and is not closed at work', () => {
+  const third = { ...CHAT, number: 3, name: 'Trợ lý 3', sessionId: 'own3' };
+  const fourth = { ...CHAT, number: 4, name: 'Trợ lý 4', sessionId: 'own4' };
+  const waiting = [{ ...APPROVAL, sessionId: 'own4', sessionName: 'Trợ lý 4' }];
+  const { view } = show({ chats: [CHAT, SECOND, third, fourth], board: { ...EMPTY, waiting } }, { unseenChatNumbers: [3] });
+  assert.deepEqual(
+    screen.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label')),
+    ['Trợ lý', 'Trợ lý 2: đang làm', 'Trợ lý 3: vừa xong', 'Trợ lý 4: chờ bạn duyệt'],
+  );
+  assert.equal(screen.queryByLabelText('Thêm trợ lý'), null, 'four is the most');
+  fireEvent.click(screen.getByRole('tab', { name: 'Trợ lý 2: đang làm' }));
+  assert.deepEqual(actions.selectChat.mock.calls, [[2]]);
+  press('Đóng Trợ lý');
+  assert.deepEqual(actions.closeChat.mock.calls, [['own']]);
+  view.unmount();
+
+  show({ chats: [CHAT, SECOND] }, { chat: SECOND });
+  assert.ok(isShown('chat own2'));
+  assert.equal((screen.getByLabelText('Đóng Trợ lý 2') as HTMLButtonElement).disabled, true);
+});
+
+test('a request of another assistant is on the board, and opens that assistant rather than a session', () => {
+  const waiting = [{ ...APPROVAL, sessionId: 'own2', projectName: 'Trợ lý 2', sessionName: 'Trợ lý 2' }, { ...APPROVAL, sessionId: 'own', requestId: 'r2', projectName: 'Trợ lý' }];
+  const { onOpenSession } = show({ chats: [CHAT, SECOND], board: { ...EMPTY, waiting } });
+  assert.ok(isShown('Chờ bạn (1)'));
+  press('Mở Trợ lý 2');
+  assert.deepEqual(actions.selectChat.mock.calls, [[2]]);
+  assert.equal(onOpenSession.mock.calls.length, 0);
 });

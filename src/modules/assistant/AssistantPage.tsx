@@ -1,4 +1,4 @@
-import { Menu, Phone, Sparkles, SquarePen, Volume2, VolumeX } from 'lucide-react';
+import { Menu, Phone, Plus, Sparkles, SquarePen, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -6,6 +6,7 @@ import AssistantCallBar from '@/modules/assistant/AssistantCallBar';
 import AssistantDevicePanel from '@/modules/assistant/AssistantDevicePanel';
 import AssistantPauseBar from '@/modules/assistant/AssistantPauseBar';
 import AssistantRememberedPanel from '@/modules/assistant/AssistantRememberedPanel';
+import AssistantTabs from '@/modules/assistant/AssistantTabs';
 import { useAssistant } from '@/modules/assistant/context/AssistantProvider';
 import { useAssistantCall } from '@/modules/assistant/hooks/useAssistantCall';
 import { toServerTimeMs } from '@/shared/serverClock';
@@ -150,11 +151,11 @@ function BoardSection({ title, count, action, children }: { title: string; count
 export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, renderChat }: AssistantPageProps) {
   const {
     state, connected, markSeen, resolveApproval, setVoiceEnabled, readSummary, openChat, startNewChat, speakNextReply,
+    chat, selectChat, addChat,
   } = useAssistant();
   // Which half a narrow screen shows; a wide one has room for both.
   const [isBoardShown, setIsBoardShown] = useState(false);
-  const chat = state?.chat ?? null;
-  // The assistant's own requests are answered in the conversation, on this same page.
+  // The requests of the assistant in view are answered in the conversation, on this same page.
   const board = state && { ...state.board, waiting: state.board.waiting.filter((item) => item.sessionId !== chat?.sessionId) };
 
   const requestId = state?.board.waiting.find((item) => item.sessionId === chat?.sessionId)?.requestId ?? null;
@@ -169,10 +170,21 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
       openChat();
     }
   }, [needsChat, openChat]);
+
+  const openSession = (sessionId: string) => {
+    const assistant = state?.chats.find((entry) => entry.sessionId === sessionId);
+    if (!assistant) {
+      onOpenSession(sessionId);
+    } else if (!call.phase) {
+      selectChat(assistant.number);
+      setIsBoardShown(false);
+    }
+  };
+
   const isEmpty = board && Object.values(board).every((items) => items.length === 0);
 
   const finishedRows = (items: AssistantFinishedItem[]) => items.map((item) => (
-    <SessionRow key={item.sessionId} projectName={item.projectName} sessionName={item.sessionName} onOpen={() => onOpenSession(item.sessionId)}>
+    <SessionRow key={item.sessionId} projectName={item.projectName} sessionName={item.sessionName} onOpen={() => openSession(item.sessionId)}>
       {item.summary && <p className="break-words text-sm">{item.summary}</p>}
     </SessionRow>
   ));
@@ -186,7 +198,7 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
         {isMobile && (
           <Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Mở menu" onClick={onMenuClick}><Menu /></Button>
         )}
-        <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+        <Sparkles className="hidden h-4 w-4 text-primary sm:block" aria-hidden="true" />
         <h1 className="flex-1 whitespace-nowrap text-base font-semibold">Trợ lý</h1>
         {state && (
           <>
@@ -210,6 +222,22 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
             >
               <SquarePen />
             </Button>
+            {state.chats.length === 1 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className={ACTION_CLASS}
+                aria-label="Thêm trợ lý"
+                title="Thêm trợ lý: dùng khi trợ lý này đang bận"
+                disabled={!connected || Boolean(call.phase)}
+                onClick={() => {
+                  setIsBoardShown(false);
+                  addChat();
+                }}
+              >
+                <Plus />
+              </Button>
+            )}
             {!call.phase && (
               <Button
                 variant="outline"
@@ -245,6 +273,7 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
         )}
       </header>
 
+      <AssistantTabs isLocked={Boolean(call.phase)} onSelect={() => setIsBoardShown(false)} />
       <AssistantCallBar call={call} />
       <AssistantPauseBar />
 
@@ -278,14 +307,14 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
                       position={position}
                       connected={connected}
                       onDecide={(allow) => resolveApproval(item.requestId, allow)}
-                      onOpen={() => onOpenSession(item.sessionId)}
+                      onOpen={() => openSession(item.sessionId)}
                     />
                   ))}
                 </BoardSection>
               )}
               {board.running.length > 0 && (
                 <BoardSection title="Đang chạy" count={board.running.length}>
-                  <RunningRows items={board.running} onOpen={onOpenSession} />
+                  <RunningRows items={board.running} onOpen={openSession} />
                 </BoardSection>
               )}
               {board.failed.length > 0 && (

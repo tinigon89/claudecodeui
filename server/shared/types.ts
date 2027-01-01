@@ -2091,15 +2091,28 @@ export type AssistantState = {
   voiceEnabled: boolean;
   voices: AssistantVoice[];
   voice: string | null;
-  /** The conversation with the assistant; null until the user first opens it. */
-  chat: AssistantChat | null;
+  /** One conversation for each assistant, in order; empty until the user first opens the page. */
+  chats: AssistantChat[];
   remembered: AssistantRemembered[];
   /** Until when (server time) the user wants no questions; null otherwise. */
   askPausedUntil: number | null;
 };
 
-/** Where the user talks to the assistant: an ordinary Claude session in the assistant's own folder. */
-export type AssistantChat = { sessionId: string; projectId: string; projectPath: string; projectName: string };
+/**
+ * Where the user talks to one assistant: an ordinary Claude session in the
+ * assistants' own folder. `number` stays when the user starts a new
+ * conversation with that assistant, and `sessionId` does not.
+ */
+export type AssistantChat = {
+  number: number;
+  name: string;
+  /** Whether it is answering now. */
+  isRunning: boolean;
+  sessionId: string;
+  projectId: string;
+  projectPath: string;
+  projectName: string;
+};
 
 /** Something the user told the assistant not to ask about again. `label` says what it covers. */
 export type AssistantRemembered = { id: string; label: string; createdAt: number };
@@ -2168,14 +2181,18 @@ export type AssistantCommand =
   | { type: 'read-summary' }
   | { type: 'set-voice'; voice: string }
   | { type: 'preview-voice'; voice: string }
-  /** Starts the conversation when there is none yet. */
+  /** Starts the first conversation when there is none yet. */
   | { type: 'open-chat' }
-  /** Leaves the current conversation and starts an empty one. */
-  | { type: 'new-chat' }
+  /** Another assistant beside those there. Ignored when there are as many as allowed. */
+  | { type: 'add-chat' }
+  /** Leaves that conversation and starts an empty one with the same assistant. */
+  | { type: 'new-chat'; sessionId: string }
+  /** Takes that assistant off the page. Ignored while it answers, and for the last one. */
+  | { type: 'close-chat'; sessionId: string }
   /** The user asked aloud, so this tab reads the answer out. */
-  | { type: 'speak-next-reply' }
+  | { type: 'speak-next-reply'; sessionId: string }
   /** The user talks hands-free on this tab: answers are kept short and all of them are read out there. */
-  | { type: 'start-call' }
+  | { type: 'start-call'; sessionId: string }
   | { type: 'end-call' }
   | { type: 'forget-remembered'; id: string }
   /** No questions for half an hour, except about what cannot be taken back. */

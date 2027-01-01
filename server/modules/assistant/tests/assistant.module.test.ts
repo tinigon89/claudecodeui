@@ -130,8 +130,8 @@ test('the conversation and every fork of it run under the gate, other sessions d
   await withModule(async ({ state, waitFor, say, assistant }) => {
     assert.equal(assistant.findRun({ sessionId: 's1' }), null);
     say({ type: 'open-chat' });
-    await waitFor(() => state().chat !== null);
-    const { sessionId, projectPath } = state().chat!;
+    await waitFor(() => state().chats.length > 0);
+    const { sessionId, projectPath } = state().chats[0];
     const run = assistant.findRun({ sessionId });
     assert.equal(run?.checkTool('Bash', { command: 'git push' }).decision, 'ask');
     assert.throws(() => assistant.findRun({ sessionId, memberRestricted: true }), /owner/);
@@ -148,21 +148,21 @@ test('the conversation and every fork of it run under the gate, other sessions d
 test('a new conversation goes on in the mode chosen for the last one', { concurrency: false }, async () => {
   await withModule(async ({ state, waitFor, say }) => {
     say({ type: 'open-chat' });
-    await waitFor(() => state().chat !== null);
-    const { sessionId } = state().chat!;
+    await waitFor(() => state().chats.length > 0);
+    const { sessionId } = state().chats[0];
     assert.ok(!sessionsDb.getSessionById(sessionId)?.permission_mode, 'nothing is chosen for the user');
     sessionsDb.setSessionPermissionMode(sessionId, 'auto');
-    say({ type: 'new-chat' });
-    await waitFor(() => state().chat!.sessionId !== sessionId);
-    assert.equal(sessionsDb.getSessionById(state().chat!.sessionId)?.permission_mode, 'auto');
+    say({ type: 'new-chat', sessionId });
+    await waitFor(() => state().chats[0].sessionId !== sessionId);
+    assert.equal(sessionsDb.getSessionById(state().chats[0].sessionId)?.permission_mode, 'auto');
   });
 });
 
 test('a real link into another folder is followed before a file is read', { concurrency: false }, async () => {
   await withModule(async ({ state, waitFor, say, assistant }) => {
     say({ type: 'open-chat' });
-    await waitFor(() => state().chat !== null);
-    const { sessionId, projectPath } = state().chat!;
+    await waitFor(() => state().chats.length > 0);
+    const { sessionId, projectPath } = state().chats[0];
     await mkdir(path.join(projectPath, '.hidden'), { recursive: true });
     await symlink(path.join(projectPath, '.hidden'), path.join(projectPath, 'open'), 'junction');
     const { checkTool } = assistant.findRun({ sessionId })!;

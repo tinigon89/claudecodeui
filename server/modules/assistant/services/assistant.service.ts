@@ -91,7 +91,7 @@ export function createAssistantService(deps: {
   devices: ReturnType<typeof createAssistantDevices>;
   voice: Pick<ReturnType<typeof createAssistantVoice>, 'listVoices' | 'current' | 'select'>;
   chat: Pick<ReturnType<typeof createAssistantChat>,
-    'current' | 'open' | 'startNew' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'startCall' | 'endCall' | 'disconnect'>;
+    'list' | 'open' | 'add' | 'startNew' | 'close' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'startCall' | 'endCall' | 'disconnect'>;
   gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget' | 'pause' | 'resume' | 'readPausedUntil'>;
   now(): number;
   announceWindowMs: number;
@@ -149,7 +149,7 @@ export function createAssistantService(deps: {
     voiceEnabled: deps.devices.isVoiceEnabled(),
     voices,
     voice: deps.voice.current(),
-    chat: deps.chat.current(),
+    chats: deps.chat.list(),
     remembered: deps.gate.listRemembered(),
     askPausedUntil: deps.gate.readPausedUntil(),
   });
@@ -342,13 +342,19 @@ export function createAssistantService(deps: {
           deps.chat.open();
           break;
         case 'new-chat':
-          deps.chat.startNew();
+          deps.chat.startNew(command.sessionId);
+          break;
+        case 'add-chat':
+          deps.chat.add();
+          break;
+        case 'close-chat':
+          deps.chat.close(command.sessionId);
           break;
         case 'speak-next-reply':
-          deps.chat.listenForReply(connectionId);
+          deps.chat.listenForReply(connectionId, command.sessionId);
           return;
         case 'start-call':
-          deps.chat.startCall(connectionId);
+          deps.chat.startCall(connectionId, command.sessionId);
           return;
         case 'end-call':
           deps.chat.endCall(connectionId);

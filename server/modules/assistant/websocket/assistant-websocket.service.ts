@@ -52,11 +52,14 @@ function parseCommand(raw: string): AssistantCommand | null {
         : null;
     case 'forget-device':
       return isId(data.deviceId) ? { type: 'forget-device', deviceId: data.deviceId } : null;
-    case 'read-summary':
-    case 'open-chat':
     case 'new-chat':
+    case 'close-chat':
     case 'speak-next-reply':
     case 'start-call':
+      return isId(data.sessionId) ? { type: data.type, sessionId: data.sessionId } : null;
+    case 'read-summary':
+    case 'open-chat':
+    case 'add-chat':
     case 'end-call':
     case 'pause-asking':
     case 'resume-asking':

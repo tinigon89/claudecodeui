@@ -86,7 +86,7 @@ const stateWith = (overrides: Partial<AssistantState> = {}): AssistantState => (
   board: { waiting: [], running: [], finished: [], failed: [] },
   devices: [],
   voiceEnabled: true,
-  chat: null,
+  chats: [],
   remembered: [],
   voices: [],
   voice: null,
@@ -379,8 +379,8 @@ test('on the assistant\'s page the session being looked at is the conversation',
   const view = render(tree(null, true));
   socket().serverOpens();
   assert.equal(presences().at(-1)?.viewingSessionId, null);
-  const chat = { sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'ws' };
-  await socket().serverSends({ type: 'state', state: stateWith({ chat }) });
+  const chat = { number: 1, name: 'Trợ lý', isRunning: false, sessionId: 'own', projectId: 'p', projectPath: '/ws', projectName: 'ws' };
+  await socket().serverSends({ type: 'state', state: stateWith({ chats: [chat] }) });
   assert.equal(presences().at(-1)?.viewingSessionId, 'own');
   view.rerender(tree('s1'));
   assert.equal(presences().at(-1)?.viewingSessionId, 's1');

@@ -2137,15 +2137,24 @@ export type AssistantState = {
   voiceEnabled: boolean;
   voices: AssistantVoice[];
   voice: string | null;
-  /** The conversation with the assistant; null until the user first opens it. */
-  chat: AssistantChat | null;
+  /** One conversation for each assistant, in order; empty until the user first opens the page. */
+  chats: AssistantChat[];
   remembered: AssistantRemembered[];
   /** Until when (server time) the user wants no questions; null or absent otherwise. */
   askPausedUntil?: number | null;
 };
 
-/** Where the user talks to the assistant: an ordinary Claude session in the assistant's own folder. */
-export type AssistantChat = { sessionId: string; projectId: string; projectPath: string; projectName: string };
+/** Where the user talks to one assistant: an ordinary Claude session in the assistants' own folder. `number` stays when a new conversation with it begins; `sessionId` does not. */
+export type AssistantChat = {
+  number: number;
+  name: string;
+  /** Whether it is answering now. */
+  isRunning: boolean;
+  sessionId: string;
+  projectId: string;
+  projectPath: string;
+  projectName: string;
+};
 
 /** Something the user told the assistant not to ask about again. `label` says what it covers. */
 export type AssistantRemembered = { id: string; label: string; createdAt: number };
