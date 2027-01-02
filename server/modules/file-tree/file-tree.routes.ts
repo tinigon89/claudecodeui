@@ -3,6 +3,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 import type {
   FileTreeLogger,
+  FileTreeReadOptions,
   FileTreeServices,
   FileTreeUploadedFile,
   UserRole,
@@ -46,10 +47,11 @@ function readProjectId(request: Request): string {
 }
 
 // A member may use only the projects shared with them, so their reads stay
-// inside the project; the owner's also reach the rest of the workspace.
-function readFileReadOptions(request: Request): { confineToProject: boolean } {
+// inside the project. The owner has a shell on this machine anyway, so theirs
+// reach every file on it.
+function readFileReadOptions(request: Request): FileTreeReadOptions {
   const { user } = request as Request & { user?: { role?: UserRole } };
-  return { confineToProject: user?.role === 'member' };
+  return { confineToProject: user?.role === 'member', readAnywhere: user?.role === 'admin' };
 }
 
 function readSearchLimit(value: unknown): number {

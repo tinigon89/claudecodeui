@@ -77,3 +77,29 @@ test('external URLs keep their browser navigation and encoding', () => {
   assert.equal(openFileInEditor.mock.calls.length, 0);
   assert.equal(openDirectory.mock.calls.length, 0);
 });
+
+test.each([
+  ['H:\\JK\\MC-AIO-icon-mau.png', 'H:\\JK\\MC-AIO-icon-mau.png', null],
+  ['D:/My Files/báo cáo.pdf', 'D:/My Files/báo cáo.pdf', null],
+  ['C:\\app\\main.ts:12:3', 'C:\\app\\main.ts', 12],
+  ['/home/me/out.log', '/home/me/out.log', null],
+])('opens the absolute path `%s` written as code', (code, expected, line) => {
+  const { getByRole } = render(<Markdown>{`Mở \`${code}\` để xem`}</Markdown>);
+  fireEvent.click(getByRole('link'));
+  assert.deepEqual(openFileInEditor.mock.calls, [[expected, line]]);
+});
+
+test.each([
+  'src/foo.ts', 'a.b', 'H:\\JK', '/settings.json', 'https://a.com/b.png', 'C:\\bin\\tool.exe --out a.txt',
+  'D:\\tool.exe D:\\a.txt', 'C:\\logs\\*.log', '\\\\host\\share\\a.png',
+])('leaves the code `%s` as it is', (code) => {
+  const { queryByRole } = render(<Markdown>{`\`${code}\``}</Markdown>);
+  assert.equal(queryByRole('link'), null);
+});
+
+test('a path written as code inside a link opens once, where the link leads', () => {
+  const { getAllByRole } = render(<Markdown>{'[`C:\\a\\old.ts`](/workspace/new.ts)'}</Markdown>);
+  assert.equal(getAllByRole('link').length, 1);
+  fireEvent.click(getAllByRole('link')[0]);
+  assert.deepEqual(openFileInEditor.mock.calls, [['/workspace/new.ts', null]]);
+});

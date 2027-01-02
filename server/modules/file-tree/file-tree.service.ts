@@ -5,6 +5,7 @@ import ignore from 'ignore';
 import type {
   FileTreeDirectoryEntry,
   FileTreeNode,
+  FileTreeReadOptions,
   FileTreeSearchResult,
   FileTreeServiceDependencies,
   FileTreeServices,
@@ -161,6 +162,11 @@ function resolvePathInsideProject(projectRoot: string, targetPath: string): stri
   }
 
   return resolvedPath;
+}
+
+/** Not another computer: on Windows, opening `\\host\share` signs in to whatever host a path names. */
+function isLocalPath(absolutePath: string): boolean {
+  return process.platform === 'win32' ? /^[a-z]:[\\/]/i.test(absolutePath) : !absolutePath.startsWith('//');
 }
 
 function expandWorkspacePath(workspaceRoot: string, inputPath: string): string {
@@ -442,8 +448,12 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
    * readable too. Symlinks are resolved before that comparison. The writing
    * endpoints keep using `resolvePathInsideProject` alone, so nothing outside
    * the project can be changed.
+   *
+   * With `readAnywhere` any other file on this machine is readable as well: the
+   * owner's projects and what an agent makes for them need not lie under the
+   * workspace root, which on Windows is often on another drive.
    */
-  async function resolveReadablePath(projectRoot: string, targetPath: string): Promise<string> {
+  async function resolveReadablePath(projectRoot: string, targetPath: string, readAnywhere: boolean): Promise<string> {
     if (path.isAbsolute(targetPath)) {
       const readOnlyPath = await dependencies.workspace.resolveReadOnlyRootPath(targetPath);
       if (readOnlyPath) {
@@ -454,9 +464,30 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       if (workspacePath) {
         return workspacePath;
       }
+
+      if (readAnywhere && isLocalPath(targetPath)) {
+        return resolveExistingFile(path.resolve(targetPath));
+      }
     }
 
     return resolvePathInsideProject(projectRoot, targetPath);
+  }
+
+  async function resolveExistingFile(filePath: string): Promise<string> {
+    try {
+      const stats = await fileSystem.stat(filePath);
+      if (!stats.isFile()) {
+        throw createFileTreeError('Path is not a file', 400, 'NOT_A_FILE');
+      }
+      return filePath;
+    } catch (error) {
+      return mapFileSystemError(error, {
+        ENOENT: { message: 'File not found', statusCode: 404 },
+        ENOTDIR: { message: 'File not found', statusCode: 404 },
+        EACCES: { message: 'Permission denied', statusCode: 403 },
+        EPERM: { message: 'Permission denied', statusCode: 403 },
+      });
+    }
   }
 
   /**
@@ -484,11 +515,11 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
   function resolveRequestedReadPath(
     projectRoot: string,
     targetPath: string,
-    options: { confineToProject?: boolean } | undefined,
+    options: FileTreeReadOptions | undefined,
   ): Promise<string> {
     return options?.confineToProject
       ? resolveConfinedReadablePath(projectRoot, targetPath)
-      : resolveReadablePath(projectRoot, targetPath);
+      : resolveReadablePath(projectRoot, targetPath, options?.readAnywhere === true);
   }
 
   async function cleanupTemporaryFiles(files: FileTreeUploadedFile[]): Promise<void> {

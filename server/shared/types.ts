@@ -1704,6 +1704,8 @@ export type FileTreeStats = {
   mtime: Date;
   mode: number;
   isDirectory(): boolean;
+  /** False for devices and pipes too, which never come to an end when read. */
+  isFile(): boolean;
   isSymbolicLink(): boolean;
 };
 
@@ -1800,6 +1802,9 @@ export type FileTreeServiceDependencies = {
   logger: FileTreeLogger;
 };
 
+/** How far a file read may reach beyond the project; see `FileTreeServices.readTextFile`. */
+export type FileTreeReadOptions = { confineToProject?: boolean; readAnywhere?: boolean };
+
 /**
  * Complete File Tree application-service surface consumed by HTTP routes.
  *
@@ -1816,17 +1821,19 @@ export type FileTreeServices = {
   /**
    * Reads resolve inside the project, under the workspace root or under a
    * read-only root. With `confineToProject` (a member's request) only the
-   * project counts, symlinks resolved, and anything else is a 403.
+   * project counts, symlinks resolved, and anything else is a 403. With
+   * `readAnywhere` (the owner's request) every file on this machine is
+   * readable. No option ever widens what can be written.
    */
   readTextFile(
     projectId: string,
     filePath: string,
-    options?: { confineToProject?: boolean },
+    options?: FileTreeReadOptions,
   ): Promise<{ content: string; path: string }>;
   openFile(
     projectId: string,
     filePath: string,
-    options?: { confineToProject?: boolean },
+    options?: FileTreeReadOptions,
   ): Promise<{ contentType: string; stream: Readable }>;
   saveTextFile(projectId: string, filePath: string, content: string): Promise<{
     success: true;

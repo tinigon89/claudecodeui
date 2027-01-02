@@ -44,6 +44,7 @@ function createStats(directory: boolean, mode: number): FileTreeStats {
     mtime: new Date('2026-01-02T03:04:05.000Z'),
     mode,
     isDirectory: () => directory,
+    isFile: () => !directory,
     isSymbolicLink: () => false,
   };
 }
@@ -778,5 +779,45 @@ test('a project-confined read opens only what lies inside the project', async ()
   } finally {
     await fsPromises.rm(workspaceRoot, { recursive: true, force: true });
     await fsPromises.rm(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test('the owner can read a file anywhere on this machine, and still write only inside the project', async () => {
+  const projectRoot = await fsPromises.mkdtemp(path.join(testDirectory, 'file-tree-owner-'));
+  const outsideDirectory = await fsPromises.mkdtemp(path.join(testDirectory, 'file-tree-outside-'));
+  const owner = { readAnywhere: true };
+
+  try {
+    const picturePath = path.join(outsideDirectory, 'icon.png');
+    await fsPromises.writeFile(picturePath, 'a picture', 'utf8');
+    const service = createRealFileSystemService(projectRoot);
+    const failsWith = (statusCode: number) => (error: unknown) => (error as AppError).statusCode === statusCode;
+
+    assert.equal((await service.readTextFile('project-1', picturePath, owner)).content, 'a picture');
+    (await service.openFile('project-1', picturePath, owner)).stream.destroy();
+    await assert.rejects(service.openFile('project-1', path.join(outsideDirectory, 'gone.png'), owner), failsWith(404));
+    await assert.rejects(service.openFile('project-1', outsideDirectory, owner), failsWith(400));
+
+    // Without being told so nothing opens, and a confined read stays confined.
+    await assert.rejects(service.openFile('project-1', picturePath), failsWith(403));
+    await assert.rejects(service.openFile('project-1', picturePath, { ...owner, confineToProject: true }), failsWith(403));
+    await assert.rejects(service.saveTextFile('project-1', picturePath, 'x'), failsWith(403));
+    await assert.rejects(service.deleteEntry({ projectId: 'project-1', targetPath: picturePath }), failsWith(403));
+  } finally {
+    await fsPromises.rm(projectRoot, { recursive: true, force: true });
+    await fsPromises.rm(outsideDirectory, { recursive: true, force: true });
+  }
+});
+
+test('reading anywhere does not reach another computer', async () => {
+  const projectRoot = path.resolve('file-tree-test-project');
+  // `stat` is not faked, so asking for it would fail with another error.
+  const service = createFileTreeService(createDependencies(createFakeFileSystem(), projectRoot));
+  for (const address of process.platform === 'win32' ? ['\\\\127.0.0.1\\nope\\a.png', '\\\\.\\pipe\\nope'] : ['//host/a.png']) {
+    await assert.rejects(
+      service.readTextFile('project-1', address, { readAnywhere: true }),
+      (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT',
+      address,
+    );
   }
 });

@@ -135,6 +135,14 @@ const looksLikeFilePath = (value?: string): value is string => {
   return /[\\/]/.test(cleaned) || /\.[a-z0-9]+$/i.test(cleaned);
 };
 
+// An absolute path to a file, written as code: `H:\out\icon.png`, `/home/me/a.log:12`.
+// Only absolute ones, because `a.b` or `src/x` in code is as often not a file. A
+// second colon or an option after a space means a command line, not a path.
+const ABSOLUTE_FILE_PATH = /^(?:[a-z]:[\\/]|\/[^/\s]+\/)(?!.*\s--?\w)[^\r\n*?"<>|:]*\.[a-z0-9]{1,8}(?::\d+(?::\d+)?)?$/i;
+
+// Tells code inside a link that a click already leads somewhere.
+const InsideLinkContext = React.createContext(false);
+
 // Extract plain text from link children so a reference rendered only as link
 // text (e.g. `[src/foo.ts]()` with an empty href) can still be opened.
 const childrenToText = (children: React.ReactNode): string => {
@@ -243,6 +251,8 @@ type CodeBlockProps = {
 const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: CodeBlockProps) => {
   const { t } = useTranslation('chat');
   const [copied, setCopied] = useState(false);
+  const isInsideLink = React.useContext(InsideLinkContext);
+  const { openFileInEditor } = usePaletteOps();
   // Fenced blocks carry a trailing newline in the tree; trim it so the
   // highlighter doesn't render an empty final line.
   const raw = (Array.isArray(children) ? children.join('') : String(children ?? '')).replace(/\n$/, '');
@@ -251,15 +261,29 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   const shouldInline = !forceBlock && !/[\r\n]/.test(raw);
 
   if (shouldInline) {
-    return (
+    const reference = raw.trim();
+    const isFileLink = !isInsideLink && ABSOLUTE_FILE_PATH.test(reference);
+    const code = (
       <code
-        className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
+        className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] ${isFileLink ? 'text-blue-600 dark:text-blue-400' : 'text-foreground'} ${className || ''
           }`}
         {...props}
       >
         {children}
       </code>
     );
+    return isFileLink ? (
+      <a
+        href={reference}
+        className="cursor-pointer no-underline hover:underline"
+        onClick={(event) => {
+          event.preventDefault();
+          openFileInEditor(stripLineSuffix(reference), lineFromRef(reference));
+        }}
+      >
+        {code}
+      </a>
+    ) : code;
   }
 
   const match = /language-(\w+)/.exec(className || '');
@@ -456,7 +480,8 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
           <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
         ),
       } : {}),
-      a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
+      a: ({ href, children: ownChildren }: { href?: string; children?: React.ReactNode }) => {
+        const linkChildren = <InsideLinkContext.Provider value>{ownChildren}</InsideLinkContext.Provider>;
         // A quote's attribution link names a session, not a file. Checked
         // first because `/session/<id>` would otherwise pass for a path.
         const quoteSourceSessionId = onQuoteClick ? parseQuoteSourceHref(href) : null;
@@ -483,7 +508,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
 
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
-        const linkText = childrenToText(linkChildren);
+        const linkText = childrenToText(ownChildren);
         // Classify a decoded copy, retaining the original for line metadata.
         const fileRef = looksLikeFilePath(href && decodeFileHref(href))
           ? href

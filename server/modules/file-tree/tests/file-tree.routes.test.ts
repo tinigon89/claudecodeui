@@ -220,10 +220,10 @@ test('upload limits route reports the limits the upload route enforces', async (
 // A member may read only inside the shared project; the owner may read the
 // workspace (a transcript's temp log, a sibling folder) as before.
 test('file reads of a member are confined to the project, and an admin\'s are not', async () => {
-  for (const [user, confineToProject] of [
-    [{ id: 2, role: 'member' }, true],
-    [{ id: 1, role: 'admin' }, false],
-    [undefined, false],
+  for (const [user, options] of [
+    [{ id: 2, role: 'member' }, { confineToProject: true, readAnywhere: false }],
+    [{ id: 1, role: 'admin' }, { confineToProject: false, readAnywhere: true }],
+    [undefined, { confineToProject: false, readAnywhere: false }],
   ] as const) {
     const textReads: Parameters<FileTreeServices['readTextFile']>[] = [];
     const streamedReads: Parameters<FileTreeServices['openFile']>[] = [];
@@ -246,8 +246,8 @@ test('file reads of a member are confined to the project, and an admin\'s are no
       assert.equal(await content.text(), 'x');
     }, user);
 
-    assert.deepEqual(textReads, [['project-1', 'a.txt', { confineToProject }]]);
-    assert.deepEqual(streamedReads, [['project-1', 'a.txt', { confineToProject }]]);
+    assert.deepEqual(textReads, [['project-1', 'a.txt', options]]);
+    assert.deepEqual(streamedReads, [['project-1', 'a.txt', options]]);
   }
 });
 
