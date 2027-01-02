@@ -387,6 +387,10 @@ export const FORBIDDEN_WORKSPACE_PATHS = [
 const READ_ONLY_ROOTS = [...new Set([
   '/tmp',
   os.tmpdir(),
+  // Claude's own folder in there, by name: when it was moved to another drive with a link left
+  // in its place, its files are no longer under the one above. Only on Windows, where the temp
+  // directory belongs to one user; in a shared `/tmp` somebody else could leave such a link.
+  ...(process.platform === 'win32' ? [path.join(os.tmpdir(), 'claude')] : []),
   path.join(os.homedir(), '.claude', 'projects'),
 ])];
 

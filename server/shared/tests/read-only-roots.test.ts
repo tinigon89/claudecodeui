@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 // The Claude projects root is derived from `os.homedir()` when the utils module
 // is first imported, so HOME has to point at the fixture home *before* that
@@ -24,7 +26,7 @@ const previousUserProfile = process.env.USERPROFILE;
 process.env.HOME = fixtureHome;
 process.env.USERPROFILE = fixtureHome;
 
-const { resolvePathUnderRoots, resolveReadOnlyRootPath, validateWorkspacePath } = await import('@/shared/utils.js');
+const { normalizeProjectPath, resolvePathUnderRoots, resolveReadOnlyRootPath, validateWorkspacePath } = await import('@/shared/utils.js');
 
 after(async () => {
   if (previousHome === undefined) {
@@ -136,4 +138,30 @@ test('a root that does not exist does not stop later roots from matching', async
 
 test('traversal out of the temp directory does not resolve', async () => {
   assert.equal(await resolveReadOnlyRootPath(`${os.tmpdir()}/../etc/passwd`), null);
+});
+
+test('Claude\'s temp folder is readable where it was moved to', { skip: process.platform !== 'win32' }, async () => {
+  // The roots are read when the module loads, so another process loads it with its own temp directory.
+  const base = await mkdtemp(path.join(os.tmpdir(), 'moved-temp-'));
+  try {
+    const temp = path.join(base, 'Temp');
+    const moved = path.join(base, 'moved');
+    await mkdir(temp);
+    await mkdir(moved);
+    await symlink(moved, path.join(temp, 'claude'), 'junction');
+    await writeFile(path.join(moved, 'z1.png'), 'x');
+    await writeFile(path.join(base, 'beside.png'), 'x');
+    const script = `import { resolveReadOnlyRootPath as read } from '@/shared/utils.js';
+      (async () => console.log(JSON.stringify(await Promise.all(process.argv.slice(1).map(read)))))();`;
+    const files = [path.join(moved, 'z1.png'), path.join(temp, 'claude', 'z1.png'), path.join(base, 'beside.png')];
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', script, ...files],
+      { env: { ...process.env, TEMP: temp, TMP: temp, TSX_TSCONFIG_PATH: path.resolve('server/tsconfig.json') } },
+    );
+    const real = normalizeProjectPath(await realpath(files[0]));
+    assert.deepEqual(JSON.parse(stdout), [real, real, null]);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
 });
