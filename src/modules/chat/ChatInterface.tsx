@@ -24,6 +24,7 @@ import type {
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
+import OpenElsewhereNotice from '@/modules/chat/composer/OpenElsewhereNotice';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
@@ -740,12 +741,15 @@ function ChatInterface({
 
           <ChatComposer
           notice={(
-            <StarPromptRow
-              sessionId={scheduledSessionId}
-              isBusy={Boolean(sessionActivity) || pendingPermissionRequests.length > 0}
-              subscribe={subscribe}
-              onShown={keepLatestMessageInView}
-            />
+            <>
+              <OpenElsewhereNotice sessionId={scheduledSessionId} provider={provider} />
+              <StarPromptRow
+                sessionId={scheduledSessionId}
+                isBusy={Boolean(sessionActivity) || pendingPermissionRequests.length > 0}
+                subscribe={subscribe}
+                onShown={keepLatestMessageInView}
+              />
+            </>
           )}
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}

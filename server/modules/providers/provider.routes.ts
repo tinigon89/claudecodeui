@@ -1069,6 +1069,13 @@ router.get(
 );
 
 router.get(
+  '/sessions/:sessionId/open-elsewhere',
+  asyncHandler(async (req: Request, res: Response) => {
+    res.json(createApiSuccessResponse(await sessionsService.getOpenElsewhere(parseSessionId(req.params.sessionId))));
+  }),
+);
+
+router.get(
   '/sessions/:sessionId/token-usage',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);

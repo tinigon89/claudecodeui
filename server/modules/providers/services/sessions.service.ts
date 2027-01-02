@@ -6,7 +6,7 @@ import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { antigravityCliLivenessService } from '@/modules/providers/services/antigravity-cli-liveness.service.js';
-import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
+import { listBusyClaudeCliSessions, readSessionOpenElsewhere } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import type {
@@ -16,6 +16,7 @@ import type {
   FetchHistoryResult,
   LLMProvider,
   NormalizedMessage,
+  SessionOpenElsewhere,
   SessionVisibilityFilter,
   SubagentTimelineSource,
   WorkflowAgentActivity,
@@ -705,6 +706,14 @@ export const sessionsService = {
       projectPath: source.project_path ?? '',
       sessionName,
     };
+  },
+
+  /** Which other program has this session open; null for none, and for providers that keep no record of it. */
+  async getOpenElsewhere(sessionId: string): Promise<SessionOpenElsewhere | null> {
+    const session = sessionsDb.getSessionById(sessionId);
+    return session?.provider === 'claude' && session.provider_session_id
+      ? readSessionOpenElsewhere(session.provider_session_id)
+      : null;
   },
 
   /**

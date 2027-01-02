@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { listBusyClaudeCliSessions, readClaudeCliSessionStatus } from '@/modules/providers/services/claude-cli-liveness.service.js';
+import {
+  listBusyClaudeCliSessions,
+  readClaudeCliSessionStatus,
+  readSessionOpenElsewhere,
+} from '@/modules/providers/services/claude-cli-liveness.service.js';
 
 /** Points the CLI's session registry at a temp home holding the given files. */
 async function withRegistry(files: Record<string, unknown>, runTest: () => Promise<void>): Promise<void> {
@@ -82,5 +86,36 @@ test('a busy session counts from when it became busy, not from when its terminal
   }, async () => {
     const busy = await listBusyClaudeCliSessions();
     assert.deepEqual(busy.map((entry) => [entry.providerSessionId, entry.startedAt]).sort(), [['new-cli', 9_000], ['old-cli', 2_000]]);
+  });
+});
+
+test('a session open in another program is told apart from CloudCLI\'s own process', { concurrency: false }, async () => {
+  const pid = process.pid;
+  await withRegistry({
+    '1.json': { sessionId: 'ours', pid, status: 'busy', entrypoint: 'claudecodeui' },
+    '2.json': { sessionId: 'shared', pid, status: 'busy', entrypoint: 'claudecodeui' },
+    '3.json': { sessionId: 'shared', pid, status: 'idle', entrypoint: 'claude-vscode' },
+    '4.json': { sessionId: 'typed', pid, status: 'waiting', entrypoint: 'cli' },
+    '5.json': { sessionId: 'old', pid, status: 'busy' },
+    '6.json': { sessionId: 'crashed', pid: DEAD_PID, status: 'busy', entrypoint: 'cli' },
+  }, async () => {
+    for (const id of ['ours', 'old', 'crashed', 'unknown']) {
+      assert.equal(await readSessionOpenElsewhere(id), null, id);
+    }
+    assert.deepEqual(await readSessionOpenElsewhere('shared'), { program: 'editor', name: null, isWorking: false });
+    assert.deepEqual(await readSessionOpenElsewhere('typed'), { program: 'terminal', name: null, isWorking: true });
+  });
+});
+
+test('the editor is named when only one runs the extension', { concurrency: false }, async () => {
+  await withRegistry({ '1.json': { sessionId: 's', pid: process.pid, status: 'busy', entrypoint: 'claude-vscode' } }, async () => {
+    const ide = path.join(os.homedir(), '.claude', 'ide');
+    await mkdir(ide);
+    await writeFile(path.join(ide, '1.lock'), JSON.stringify({ ideName: 'Antigravity IDE', authToken: 'x' }));
+    await writeFile(path.join(ide, '2.lock'), JSON.stringify({ ideName: 'Antigravity IDE' }));
+    await writeFile(path.join(ide, '3.lock'), '{');
+    assert.equal((await readSessionOpenElsewhere('s'))?.name, 'Antigravity IDE');
+    await writeFile(path.join(ide, '4.lock'), JSON.stringify({ ideName: 'Cursor' }));
+    assert.equal((await readSessionOpenElsewhere('s'))?.name, null);
   });
 });

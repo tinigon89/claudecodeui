@@ -2,6 +2,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { SessionOpenElsewhere } from '@/shared/types.js';
+
 /**
  * One Claude CLI process that is currently producing a response.
  *
@@ -15,13 +17,18 @@ type LiveClaudeCliSession = {
 };
 
 /** What the registry says about a process that is still alive. */
-type ClaudeCliRecord = LiveClaudeCliSession & { status: unknown };
+type ClaudeCliRecord = LiveClaudeCliSession & { status: unknown; entrypoint: unknown };
 
 /**
  * Claude Code keeps one file per running session here, named `<pid>.json`.
  * The directory belongs to the CLI, not to CloudCLI: it is only ever read.
  */
 const registryDirectory = () => path.join(os.homedir(), '.claude', 'sessions');
+
+/** What the processes of CloudCLI's own chats call themselves (`CLAUDE_CODE_ENTRYPOINT`). */
+const OWN_ENTRYPOINT = 'claudecodeui';
+/** Claude Code's extension, in VS Code and in every editor built on it. */
+const EDITOR_ENTRYPOINT = 'claude-vscode';
 
 /**
  * Upper bound on registry files inspected per poll.
@@ -95,7 +102,7 @@ async function readLiveRecord(filePath: string): Promise<ClaudeCliRecord | null>
 
   // Older CLIs do not record the change, only when the process started.
   const startedAt = [record.statusUpdatedAt, record.startedAt].find((time) => typeof time === 'number') ?? Date.now();
-  return { providerSessionId, startedAt, status: record.status };
+  return { providerSessionId, startedAt, status: record.status, entrypoint: record.entrypoint };
 }
 
 /** Every live CLI session in the registry, whatever it is doing. Throws when the registry cannot be read. */
@@ -154,4 +161,42 @@ export async function readClaudeCliSessionStatus(
   if (statuses.includes('busy')) return 'busy';
   if (statuses.some((status) => status !== 'idle')) return 'other';
   return statuses.length > 0 ? 'idle' : 'gone';
+}
+
+/** The name of the editor Claude's extension runs in, when there is only one: the registry does not say which. */
+async function readEditorName(): Promise<string | null> {
+  const directory = path.join(os.homedir(), '.claude', 'ide');
+  const files = await fsp.readdir(directory).catch((): string[] => []);
+  const names = await Promise.all(files.filter((file) => file.endsWith('.lock')).slice(0, MAX_REGISTRY_FILES).map(async (file) => {
+    try {
+      return (JSON.parse(await fsp.readFile(path.join(directory, file), 'utf8')) as { ideName?: unknown }).ideName;
+    } catch {
+      return null;
+    }
+  }));
+  const known = new Set(names.filter((name): name is string => typeof name === 'string' && name !== ''));
+  return known.size === 1 ? [...known][0] : null;
+}
+
+/**
+ * Whether a program other than CloudCLI's own chats has a Claude session open,
+ * by Claude's own session id. Used by the sessions service: each program keeps
+ * the conversation in memory and sees nothing the other adds to it. Null when
+ * nobody else has it open, or when the registry cannot be read.
+ */
+export async function readSessionOpenElsewhere(providerSessionId: string): Promise<SessionOpenElsewhere | null> {
+  const records = (await listLiveRecords().catch((): ClaudeCliRecord[] => []))
+    // Older CLIs do not say what started them; that alone is no reason to warn.
+    .filter((record) => record.providerSessionId === providerSessionId
+      && typeof record.entrypoint === 'string' && record.entrypoint !== OWN_ENTRYPOINT);
+  const record = records.find(({ status }) => status !== 'idle') ?? records[0];
+  if (!record) {
+    return null;
+  }
+  const isEditor = record.entrypoint === EDITOR_ENTRYPOINT;
+  return {
+    program: isEditor ? 'editor' : record.entrypoint === 'cli' ? 'terminal' : 'other',
+    name: isEditor ? await readEditorName() : null,
+    isWorking: record.status !== 'idle',
+  };
 }

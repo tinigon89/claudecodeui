@@ -526,6 +526,14 @@
     "bedrockRefreshFailed": "Unable to refresh the model list.",
     "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
   },
+  "openElsewhere": {
+    "editor": "your code editor",
+    "terminal": "a terminal",
+    "other": "another program",
+    "working": "This session is working in {{program}}. Wait until it is done there, or both will work on the same files without knowing of each other.",
+    "idle": "This session is also open in {{program}}. What you send here does not show there: close and reopen the session there before you go on in it.",
+    "close": "Close"
+  },
   "starPrompt": {
     "question": "Enjoying CloudCLI?",
     "message": "A star on GitHub helps others find it.",

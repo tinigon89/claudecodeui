@@ -2082,6 +2082,19 @@ export type SandboxCommandService = {
   execute(argumentsList: string[]): Promise<number>;
 };
 
+//----------------- SESSIONS OPEN IN ANOTHER PROGRAM ------------
+/**
+ * The program besides CloudCLI that has a session open right now. `name` is the
+ * editor's own name when it is known. `isWorking` also covers a turn that waits
+ * for the user there.
+ */
+export type SessionOpenElsewhere = {
+  program: 'editor' | 'terminal' | 'other';
+  name: string | null;
+  isWorking: boolean;
+};
+// ---------------------------
+
 //----------------- ASSISTANT BOARD ------------
 /**
  * How a session's latest turn ended, as the assistant board reports it.
