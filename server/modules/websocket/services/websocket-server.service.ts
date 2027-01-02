@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 
 import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
 
+import { readViewerSocketSessionId } from '@/modules/browser-use/index.js';
 import { projectAccess } from '@/modules/members/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
@@ -17,7 +18,18 @@ type WebSocketServerDependencies = {
   getPluginPort: Parameters<typeof handlePluginWsProxy>[2];
   /** Injected rather than imported: the assistant module builds on this one. */
   assistant: { handleConnection(ws: WebSocket): void };
+  browserUseViewer?: (ws: WebSocket, pathname: string) => void;
+  authenticateBrowserUseViewer?: (pathname: string, cookieHeader: string | undefined) => boolean;
 };
+
+/** Null for a request target such as `//`, which an upgrade can carry but which is not a URL. */
+function readPathname(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? '/', 'http://localhost').pathname;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Sockets that reach the whole machine or the admin's own tools rather than one
@@ -100,7 +112,17 @@ export function createWebSocketServer(
     server,
     verifyClient: ((
       info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]
-    ) => verifyWebSocketClient(info, dependencies.verifyClient)),
+    ) => {
+      // An error thrown here is not caught by anything and would stop the server.
+      const pathname = readPathname(info.req.url);
+      if (pathname === null) {
+        return false;
+      }
+      if (readViewerSocketSessionId(pathname)) {
+        return Boolean(dependencies.authenticateBrowserUseViewer?.(pathname, info.req.headers.cookie));
+      }
+      return verifyWebSocketClient(info, dependencies.verifyClient);
+    }),
   });
 
   wss.on('connection', (ws, request) => {
@@ -137,6 +159,11 @@ export function createWebSocketServer(
 
     if (pathname.startsWith('/plugin-ws/')) {
       handlePluginWsProxy(ws, pathname, dependencies.getPluginPort);
+      return;
+    }
+
+    if (readViewerSocketSessionId(pathname)) {
+      dependencies.browserUseViewer?.(ws, pathname);
       return;
     }
 

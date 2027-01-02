@@ -70,7 +70,7 @@ function WorkspaceMain({
   const { showRawParameters, showThinking, sendByCtrlEnter, steerByDefault } = preferences;
 
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const browserUseEnabled = useBrowserUseEnabled();
+  const { browserUseEnabled, isCoBrowse: shouldLabelBrowserTabAsCobrowse } = useBrowserUseEnabled();
 
   useTaskMasterProjectSync(selectedProject);
   // The folder an in-chat `path/` reference asked to reveal. Held as an object
@@ -167,6 +167,7 @@ function WorkspaceMain({
         selectedSession={selectedSession}
         shouldShowTasksTab={shouldShowTasksTab}
         shouldShowBrowserTab={shouldShowBrowserTab}
+        shouldLabelBrowserTabAsCobrowse={shouldLabelBrowserTabAsCobrowse}
         isMobile={isMobile}
         onMenuClick={onMenuClick}
         onRenameSession={onRenameSession}

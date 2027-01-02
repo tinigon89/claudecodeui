@@ -14,6 +14,7 @@ type WorkspaceTabsProps = {
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
   shouldShowBrowserTab: boolean;
+  shouldLabelBrowserTabAsCobrowse?: boolean;
 };
 
 type BuiltInTab = {
@@ -60,6 +61,7 @@ export default function WorkspaceTabs({
   setActiveTab,
   shouldShowTasksTab,
   shouldShowBrowserTab,
+  shouldLabelBrowserTabAsCobrowse = false,
 }: WorkspaceTabsProps) {
   const { t, i18n } = useTranslation(['common', 'settings']);
   const { plugins } = usePlugins();
@@ -111,7 +113,11 @@ export default function WorkspaceTabs({
     >
       {tabs.map((tab, index) => {
         const isActive = tab.id === activeTab;
-        const displayLabel = tab.kind === 'builtin' ? t(tab.labelKey) : tab.label;
+        const displayLabel = tab.kind === 'plugin'
+          ? tab.label
+          : tab.id === 'browser' && shouldLabelBrowserTabAsCobrowse
+            ? t('tabs.coBrowse', { defaultValue: 'Co-browse' })
+            : t(tab.labelKey);
 
         return (
           <Fragment key={`${tab.id}-${index}`}>

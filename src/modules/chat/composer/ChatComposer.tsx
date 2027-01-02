@@ -52,6 +52,8 @@ type MentionableFile = {
 const NO_PENDING_STEERS: PendingSteer[] = [];
 
 type ChatComposerProps = {
+  /** A row shown directly above the message box, such as the star prompt. */
+  notice?: ReactNode;
   pendingPermissionRequests: PendingPermissionRequest[];
   handlePermissionDecision: (
     requestIds: string | string[],
@@ -149,6 +151,7 @@ type ChatComposerProps = {
  * model/permission popovers that drive the next turn.
  */
 export default function ChatComposer({
+  notice,
   pendingPermissionRequests,
   handlePermissionDecision,
   handleGrantToolPermission,
@@ -378,6 +381,8 @@ export default function ChatComposer({
           onDelete={onDeleteQueuedDraft}
         />
       )}
+
+      {notice}
 
       {/* The question panel replaces the input, but how to answer often depends on
           how much context is left, so the token usage stays reachable below it. */}
