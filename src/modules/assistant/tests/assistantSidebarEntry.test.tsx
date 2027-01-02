@@ -5,10 +5,11 @@ import { test, vi } from 'vitest';
 
 let waitingCount = 0;
 let hasState = true;
+let ringing: Array<number | null> = [];
 vi.mock('@/modules/assistant/context/AssistantProvider', () => ({
   useAssistant: () => ({
     state: hasState
-      ? { board: { waiting: Array.from({ length: waitingCount }, () => ({})), running: [{}], finished: [{}], failed: [{}] } }
+      ? { board: { waiting: Array.from({ length: waitingCount }, () => ({})), running: [{}], finished: [{}], failed: [{}] }, agenda: { reminders: ringing.map((ringingFor) => ({ ringingFor })) } }
       : null,
   }),
 }));
@@ -45,4 +46,10 @@ test('compact shows the icon with the accessible name "Trợ lý, 2 việc chờ
   view.unmount();
   show(0, true);
   assert.ok(screen.getByRole('button', { name: 'Trợ lý' }));
+});
+
+test('a reminder counts while it rings', () => {
+  ringing = [5, null];
+  assert.equal(show(1).button.textContent, 'Trợ lý2');
+  ringing = [];
 });

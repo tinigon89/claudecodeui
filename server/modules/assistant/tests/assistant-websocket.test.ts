@@ -56,6 +56,11 @@ test('malformed messages are ignored and keep the connection', () => {
     { type: 'mark-seen', sessionId: 5 }, { type: 'resolve-approval', requestId: 'r1', allow: 'true' }, { type: 'resolve-approval', allow: true },
     { type: 'set-voice-enabled' }, { type: 'set-device-selected', deviceId: 'd1' }, { type: 'rename-device', deviceId: 'd1', name: 5 }, { type: 'forget-device' },
     { type: 'new-chat' }, { type: 'close-chat', sessionId: 5 }, { type: 'start-call' }, { type: 'speak-next-reply' },
+    { type: 'finish-reminder' }, { type: 'remove-agenda-item', id: 5 }, { type: 'snooze-reminder', id: 'a' }, { type: 'snooze-reminder', id: 'a', minutes: 1.5 },
+    { type: 'set-reminder', text: ' ', dueAt: 5, repeat: null }, { type: 'set-reminder', text: 'x', dueAt: '5', repeat: null },
+    { type: 'set-reminder', text: 'x', dueAt: 9e15, repeat: null }, { type: 'set-reminder', text: 'x', dueAt: 5 }, { type: 'set-reminder', id: 5, text: 'x', dueAt: 5, repeat: null },
+    { type: 'set-reminder', text: 'x', dueAt: 5, repeat: { every: 'hour' } }, { type: 'set-reminder', text: 'x', dueAt: 5, repeat: { every: 'week', weekdays: [7] } },
+    { type: 'save-note', text: 'x' }, { type: 'save-note', text: 'x'.repeat(2001), isPinned: true },
     { type: 'set-voice' }, { type: 'set-voice', voice: 'mai anh\n' }, { type: 'preview-voice', voice: 'Mai Anh' },
   ]) {
     say(bad);
@@ -78,6 +83,11 @@ test('every command reaches the service typed', () => {
     { type: 'set-voice', voice: 'mai-anh' }, { type: 'preview-voice', voice: 'truc-ly' },
     { type: 'open-chat' }, { type: 'add-chat' }, { type: 'new-chat', sessionId: 's1' }, { type: 'close-chat', sessionId: 's1' },
     { type: 'speak-next-reply', sessionId: 's1' }, { type: 'start-call', sessionId: 's1' }, { type: 'end-call' },
+    { type: 'forget-remembered', id: 'r1' }, { type: 'pause-asking' }, { type: 'resume-asking' },
+    { type: 'set-reminder', text: 'họp', dueAt: 5, repeat: null },
+    { type: 'set-reminder', id: 'a', text: 'họp', dueAt: 5, repeat: { every: 'week', weekdays: [0, 1] } },
+    { type: 'finish-reminder', id: 'a' }, { type: 'snooze-reminder', id: 'a', minutes: 10 }, { type: 'remove-agenda-item', id: 'a' },
+    { type: 'save-note', text: 'wifi', isPinned: true }, { type: 'save-note', id: 'n', text: 'wifi', isPinned: false },
   ];
   for (const command of commands) say({ ...command, extra: 'dropped' });
   assert.deepEqual(received.slice(1), commands);

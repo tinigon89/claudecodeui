@@ -3,6 +3,7 @@ import {
   createAssistantAnnouncer,
   type AnnouncementEvent,
 } from '@/modules/assistant/services/assistant-announcer.service.js';
+import type { createAssistantAgenda } from '@/modules/assistant/services/assistant-agenda.service.js';
 import type { createAssistantChat } from '@/modules/assistant/services/assistant-chat.service.js';
 import type { createAssistantDevices } from '@/modules/assistant/services/assistant-devices.service.js';
 import type { createAssistantGate } from '@/modules/assistant/services/assistant-gate.service.js';
@@ -14,6 +15,7 @@ import type {
   AssistantApprovalItem,
   AssistantBoard,
   AssistantCommand,
+  AssistantEvent,
   AssistantFinishedItem,
   AssistantFrame,
   AssistantOutcome,
@@ -93,6 +95,9 @@ export function createAssistantService(deps: {
   chat: Pick<ReturnType<typeof createAssistantChat>,
     'list' | 'open' | 'add' | 'startNew' | 'close' | 'isConversation' | 'reportsOn' | 'listenForReply' | 'startCall' | 'endCall' | 'disconnect'>;
   gate: Pick<ReturnType<typeof createAssistantGate>, 'listRemembered' | 'forget' | 'pause' | 'resume' | 'readPausedUntil'>;
+  agenda: Pick<ReturnType<typeof createAssistantAgenda>, 'list' | 'setReminder' | 'finishReminder' | 'snoozeReminder' | 'saveNote' | 'remove'>;
+  /** Null while no calendar is connected. */
+  listEvents(): AssistantEvent[] | null;
   now(): number;
   announceWindowMs: number;
 }) {
@@ -152,6 +157,7 @@ export function createAssistantService(deps: {
     chats: deps.chat.list(),
     remembered: deps.gate.listRemembered(),
     askPausedUntil: deps.gate.readPausedUntil(),
+    agenda: { ...deps.agenda.list(), events: deps.listEvents() },
   });
 
   const sendState = () => {
@@ -367,6 +373,22 @@ export function createAssistantService(deps: {
           break;
         case 'resume-asking':
           deps.gate.resume();
+          break;
+        // The page checks what it sends; what is refused here all the same was changed on another device.
+        case 'set-reminder':
+          deps.agenda.setReminder(command);
+          break;
+        case 'finish-reminder':
+          deps.agenda.finishReminder(command.id);
+          break;
+        case 'snooze-reminder':
+          deps.agenda.snoozeReminder(command.id, command.minutes);
+          break;
+        case 'save-note':
+          deps.agenda.saveNote(command);
+          break;
+        case 'remove-agenda-item':
+          deps.agenda.remove(command.id);
           break;
       }
       pushState();

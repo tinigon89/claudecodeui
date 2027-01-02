@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 
 import { createAssistantModule } from '@/modules/assistant/index.js';
-import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { assistantAgendaDb, closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { chatRunRegistry, type ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { AssistantFrame, AssistantState } from '@/shared/types.js';
 
@@ -19,6 +19,10 @@ async function withModule(runTest: (world: {
   approvals: Map<string, unknown[]>;
   resolved: Array<[string, unknown]>;
   say: (message: object) => void;
+  spoken: string[];
+  /** Closes the tab's connection, or opens it again. */
+  disconnect: () => void;
+  connect: () => void;
   assistant: ReturnType<typeof createAssistantModule>;
 }) => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -32,6 +36,14 @@ async function withModule(runTest: (world: {
   process.env.DATABASE_PATH = path.join(directory, 'auth.db');
   process.env.ASSISTANT_WORKSPACE = path.join(directory, 'workspace');
   await initializeDatabase();
+  // Flectar Mail as Claude knows it, played by a small program.
+  await writeFile(path.join(directory, '.claude.json'), JSON.stringify({ mcpServers: { 'flectar-mail': { type: 'stdio', command: process.execPath, args: ['-e', `
+    require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method } = JSON.parse(line);
+      const events = [{ id: 1, title: 'Họp nhóm', start: '2027-01-02T15:00:00+07:00', all_day: false }];
+      if (id) console.log(JSON.stringify({ id, result: method === 'initialize' ? {} : { structuredContent: { events } } }));
+    });
+  `] } } }));
 
   const projectPath = path.join(realHomedir(), 'assistant-module-project');
   sessionsDb.createAppSession('s1', 'claude', projectPath, 'Sửa header');
@@ -46,20 +58,27 @@ async function withModule(runTest: (world: {
     } as unknown as ProviderRuntimeGateway,
   });
   const states: AssistantState[] = [];
+  const spoken: string[] = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
     send: (data: string) => {
       const frame = JSON.parse(data) as AssistantFrame;
       if (frame.type === 'state') states.push(frame.state);
+      else spoken.push(frame.text);
     },
   });
 
   try {
     assistant.start();
-    assistant.handleConnection(socket as never);
     const say = (message: object) => { socket.emit('message', Buffer.from(JSON.stringify(message))); };
-    say({ type: 'presence', deviceId: 'd1', deviceName: 'Máy tính', visible: true, focused: true, attentive: true, viewingSessionId: null, audioReady: true });
+    const connect = () => {
+      assistant.handleConnection(socket as never);
+      say({ type: 'presence', deviceId: 'd1', deviceName: 'Máy tính', visible: true, focused: true, attentive: true, viewingSessionId: null, audioReady: true });
+    };
+    connect();
     await runTest({
+      connect,
+      disconnect: () => { socket.emit('close'); socket.removeAllListeners(); },
       state: () => states[states.length - 1],
       waitFor: async (condition) => {
         for (let attempt = 0; attempt < 200 && !condition(); attempt += 1) {
@@ -67,7 +86,7 @@ async function withModule(runTest: (world: {
         }
         assert.ok(condition(), 'condition never became true');
       },
-      approvals, resolved, say, assistant,
+      approvals, resolved, say, spoken, assistant,
     });
   } finally {
     assistant.stop();
@@ -168,5 +187,42 @@ test('a real link into another folder is followed before a file is read', { conc
     const { checkTool } = assistant.findRun({ sessionId })!;
     assert.equal(checkTool('Read', { file_path: path.join(projectPath, 'open', 'a.txt') }).decision, 'ask');
     assert.equal(checkTool('Read', { file_path: path.join(projectPath, 'a.txt') }).decision, 'allow');
+  });
+});
+
+test('a reminder that came due while nothing ran is reported and read out at the start', { concurrency: false }, async () => {
+  await withModule(async ({ state, waitFor, say, spoken, assistant, connect, disconnect }) => {
+    assistant.stop();
+    say({ type: 'set-reminder', text: 'gọi khách', dueAt: Date.now() - 1000, repeat: null });
+    say({ type: 'save-note', text: 'wifi', isPinned: true });
+    disconnect();
+    assistant.start();
+    // Nobody could hear it yet.
+    assert.equal(assistantAgendaDb.listReminders()[0].ringingFor, null);
+    connect();
+    await waitFor(() => spoken.length > 0);
+    assert.deepEqual(spoken, ['Nhắc bạn: gọi khách']);
+    await waitFor(() => state().agenda.reminders[0]?.ringingFor != null && state().agenda.notes.length === 1);
+    say({ type: 'finish-reminder', id: state().agenda.reminders[0].id });
+    await waitFor(() => state().agenda.reminders.length === 0);
+  });
+});
+
+test('the appointments of the connected calendar reach the page', { concurrency: false }, async () => {
+  await withModule(async ({ state, waitFor }) => {
+    await waitFor(() => state().agenda.events !== null);
+    assert.deepEqual(state().agenda.events?.map(({ title, startAt }) => [title, startAt]), [['Họp nhóm', Date.parse('2027-01-02T08:00:00Z')]]);
+  });
+});
+
+test('every turn is told what time it is', { concurrency: false }, async () => {
+  await withModule(async ({ state, waitFor, say, assistant }) => {
+    say({ type: 'open-chat' });
+    await waitFor(() => state().chats.length > 0);
+    const year = new Date().getFullYear();
+    const { sessionId } = state().chats[0];
+    assert.match(assistant.findRun({ sessionId })!.turnNote!, new RegExp(`^Bây giờ là .* ${year}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\.$`));
+    say({ type: 'start-call', sessionId });
+    assert.match(assistant.findRun({ sessionId })!.turnNote!, /^Bây giờ là [^\n]*\n.*đang gọi thoại/);
   });
 });

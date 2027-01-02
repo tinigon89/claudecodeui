@@ -153,6 +153,22 @@ function resolveSessionName(event) {
 
 function buildNotificationPayload(event) {
   const normalizedEvent = normalizeNotificationSession(event);
+  if (normalizedEvent.code === 'assistant.reminder') {
+    // The user's own words, about no session and from no provider.
+    return {
+      title: 'Nhắc nhở',
+      body: String(normalizedEvent.meta?.text ?? ''),
+      data: {
+        sessionId: null,
+        code: normalizedEvent.code,
+        provider: null,
+        sessionName: null,
+        path: '/assistant',
+        // One per reminder, so that the next one does not take its place.
+        tag: `assistant:reminder:${normalizedEvent.meta?.reminderId}`
+      }
+    };
+  }
   const CODE_MAP = {
     'permission.required': normalizedEvent.meta?.toolName
       ? `Action Required: Tool "${normalizedEvent.meta.toolName}" needs approval`
@@ -408,6 +424,24 @@ function notifyRunFailed({ userId, provider, sessionId = null, error, sessionNam
   });
 }
 
+/**
+ * Sent whatever kinds of events the user chose to hear of: setting the reminder asked for it.
+ *
+ * @param {{ userId: string | number | null, reminderId: string, dueAt: number, text: string }} input
+ */
+function notifyReminder({ userId, reminderId, dueAt, text }) {
+  notifyUserIfEnabled({
+    userId,
+    event: createNotificationEvent({
+      provider: 'system',
+      code: 'assistant.reminder',
+      meta: { text, reminderId },
+      requiresUserAction: true,
+      dedupeKey: `assistant:reminder:${reminderId}:${dueAt}`
+    })
+  });
+}
+
 export {
   buildNotificationPayload,
   createNotificationEvent,
@@ -415,5 +449,6 @@ export {
   notifyApprovalRequired,
   notifyRunStopped,
   notifyRunFailed,
-  notifyBackgroundWorkCompleted
+  notifyBackgroundWorkCompleted,
+  notifyReminder
 };

@@ -18,6 +18,7 @@ vi.mock('@/modules/auth', () => ({ useIsMember: () => account.isMember }));
 vi.mock('@/modules/assistant', () => ({
   AssistantSidebarEntry: () => <button type="button">assistant entry</button>,
   AssistantPage: () => <div>assistant page</div>,
+  AssistantReminderBar: () => null,
   AssistantSpeechNotice: () => null,
 }));
 vi.mock('@/modules/sidebar', () => ({ Sidebar: () => <div>project list</div> }));

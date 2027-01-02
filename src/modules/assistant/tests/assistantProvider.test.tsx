@@ -362,6 +362,11 @@ test('the actions send their messages', () => {
   assistant.readSummary();
   assistant.setVoice('truc-ly');
   assistant.previewVoice('mai-anh');
+  assistant.setReminder({ text: 'họp', dueAt: 5, repeat: null });
+  assistant.finishReminder('a');
+  assistant.snoozeReminder('a', 10);
+  assistant.saveNote({ id: 'n', text: 'wifi', isPinned: true });
+  assistant.removeAgendaItem('n');
   assert.deepEqual(socket().sent, [
     { type: 'mark-seen' },
     { type: 'mark-seen', sessionId: 's1' },
@@ -372,6 +377,11 @@ test('the actions send their messages', () => {
     { type: 'read-summary' },
     { type: 'set-voice', voice: 'truc-ly' },
     { type: 'preview-voice', voice: 'mai-anh' },
+    { type: 'set-reminder', text: 'họp', dueAt: 5, repeat: null },
+    { type: 'finish-reminder', id: 'a' },
+    { type: 'snooze-reminder', id: 'a', minutes: 10 },
+    { type: 'save-note', id: 'n', text: 'wifi', isPinned: true },
+    { type: 'remove-agenda-item', id: 'n' },
   ]);
 });
 

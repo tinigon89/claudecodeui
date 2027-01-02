@@ -4,6 +4,8 @@ export { apiKeysDb } from '@/modules/database/repositories/api-keys.js';
 export { appConfigDb } from '@/modules/database/repositories/app-config.js';
 // assistantDb: used by the Assistant module to keep unseen results and playback devices across restarts.
 export { assistantDb } from '@/modules/database/repositories/assistant.db.js';
+// assistantAgendaDb: used by the Assistant module to keep the user's reminders and notes.
+export { assistantAgendaDb } from '@/modules/database/repositories/assistant-agenda.db.js';
 export { credentialsDb } from '@/modules/database/repositories/credentials.js';
 export { githubTokensDb } from '@/modules/database/repositories/github-tokens.js';
 export { notificationChannelEndpointsDb } from '@/modules/database/repositories/notification-channel-endpoints.js';

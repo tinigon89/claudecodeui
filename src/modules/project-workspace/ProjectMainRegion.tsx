@@ -1,7 +1,7 @@
 import { memo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 
-import { AssistantPage, AssistantSpeechNotice } from '@/modules/assistant';
+import { AssistantPage, AssistantReminderBar, AssistantSpeechNotice } from '@/modules/assistant';
 import { useIsMember } from '@/modules/auth';
 import AssistantChatPanel from '@/modules/project-workspace/AssistantChatPanel';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
@@ -90,6 +90,7 @@ function ProjectMainRegion({
 
   return (
     <>
+      <AssistantReminderBar />
       <AssistantSpeechNotice />
       <div className="min-h-0 flex-1">
         <WorkspaceMain

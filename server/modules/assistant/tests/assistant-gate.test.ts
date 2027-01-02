@@ -56,6 +56,8 @@ test('looking around is free', () => {
     ['WebSearch', { query: 'thời tiết' }],
     ['Agent', { prompt: 'x', subagent_type: 'Explore' }],
     [own('get_board'), {}],
+    // The user's own list on their own machine, where what is removed can be brought back.
+    ...['get_agenda', 'set_reminder', 'finish_reminder', 'save_note', 'remove_item'].map((name) => [own(name), {}] as [string, object]),
     [own('read_session'), { sessionId: 's1' }],
     [mail('search_messages'), { query: 'x' }],
     [mail('read_message'), { id: 1 }],

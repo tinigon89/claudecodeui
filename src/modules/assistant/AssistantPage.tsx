@@ -2,10 +2,12 @@ import { Menu, Phone, Plus, Sparkles, SquarePen, Volume2, VolumeX } from 'lucide
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import AssistantAgendaPanel from '@/modules/assistant/AssistantAgendaPanel';
 import AssistantCallBar from '@/modules/assistant/AssistantCallBar';
 import AssistantDevicePanel from '@/modules/assistant/AssistantDevicePanel';
 import AssistantPauseBar from '@/modules/assistant/AssistantPauseBar';
 import AssistantRememberedPanel from '@/modules/assistant/AssistantRememberedPanel';
+import AssistantReminderBar from '@/modules/assistant/AssistantReminderBar';
 import AssistantTabs from '@/modules/assistant/AssistantTabs';
 import { useAssistant } from '@/modules/assistant/context/AssistantProvider';
 import { useAssistantCall } from '@/modules/assistant/hooks/useAssistantCall';
@@ -273,6 +275,7 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
         )}
       </header>
 
+      <AssistantReminderBar />
       <AssistantTabs isLocked={Boolean(call.phase)} onSelect={() => setIsBoardShown(false)} />
       <AssistantCallBar call={call} />
       <AssistantPauseBar />
@@ -312,6 +315,7 @@ export default function AssistantPage({ isMobile, onMenuClick, onOpenSession, re
                   ))}
                 </BoardSection>
               )}
+              <AssistantAgendaPanel />
               {board.running.length > 0 && (
                 <BoardSection title="Đang chạy" count={board.running.length}>
                   <RunningRows items={board.running} onOpen={openSession} />

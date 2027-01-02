@@ -49,6 +49,15 @@ function createWorld(t: TestContext) {
       resume: () => { chatCalls.push('resume'); },
       readPausedUntil: () => (chatCalls.at(-1) === 'pause' ? 99 : null),
     },
+    agenda: {
+      list: () => ({ reminders: [], notes: [{ id: 'n1', text: 'wifi', isPinned: true, updatedAt: 1 }] }),
+      setReminder: ({ id, text }) => { chatCalls.push(`remind ${id} ${text}`); return { error: '' }; },
+      finishReminder: (id) => { chatCalls.push(`done ${id}`); return { error: '' }; },
+      snoozeReminder: (id, minutes) => { chatCalls.push(`snooze ${id} ${minutes}`); return { error: '' }; },
+      saveNote: ({ id, text }) => { chatCalls.push(`note ${id} ${text}`); return { error: '' }; },
+      remove: (id) => { chatCalls.push(`remove ${id}`); return { error: '' }; },
+    },
+    listEvents: () => null,
     snapshot: () => ({
       running: [...running],
       waiting: [...pending].flatMap(([sessionId, requests]) => requests.map((request) => ({ sessionId, ...request }))),
@@ -478,4 +487,18 @@ test('questions can be paused and brought back', (t) => {
   assert.equal(state().askPausedUntil, 99);
   service.receive('c1', { type: 'resume-asking' });
   assert.equal(state().askPausedUntil, null);
+});
+
+test('reminders and notes are in the state, and what the page asks reaches the agenda', (t) => {
+  const world = createWorld(t);
+  world.connect('c1');
+  const first = world.frames.get('c1')![0] as { state: AssistantState };
+  assert.deepEqual(first.state.agenda, { reminders: [], notes: [{ id: 'n1', text: 'wifi', isPinned: true, updatedAt: 1 }], events: null });
+  const before = world.chatCalls.length;
+  world.service.receive('c1', { type: 'set-reminder', text: 'họp', dueAt: 5, repeat: null });
+  world.service.receive('c1', { type: 'finish-reminder', id: 'a' });
+  world.service.receive('c1', { type: 'snooze-reminder', id: 'a', minutes: 10 });
+  world.service.receive('c1', { type: 'save-note', id: 'n1', text: 'mới', isPinned: false });
+  world.service.receive('c1', { type: 'remove-agenda-item', id: 'n1' });
+  assert.deepEqual(world.chatCalls.slice(before), ['remind undefined họp', 'done a', 'snooze a 10', 'note n1 mới', 'remove n1']);
 });

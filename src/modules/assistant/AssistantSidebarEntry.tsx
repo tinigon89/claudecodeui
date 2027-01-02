@@ -11,9 +11,11 @@ type AssistantSidebarEntryProps = {
   onOpen: () => void;
 };
 
-/** Rendered by ProjectSidebarRegion above the project list. Its number is what waits for the user, nothing else. */
+/** Rendered by ProjectSidebarRegion above the project list. Its number is what waits for the user: requests, and reminders not yet answered. */
 export default function AssistantSidebarEntry({ compact, isActive, onOpen }: AssistantSidebarEntryProps) {
-  const waitingCount = useAssistant().state?.board.waiting.length ?? 0;
+  const { state } = useAssistant();
+  const ringingCount = state?.agenda?.reminders.filter((reminder) => reminder.ringingFor !== null).length ?? 0;
+  const waitingCount = (state?.board.waiting.length ?? 0) + ringingCount;
   const label = waitingCount > 0 ? `Trợ lý, ${waitingCount} việc chờ bạn` : 'Trợ lý';
 
   return (

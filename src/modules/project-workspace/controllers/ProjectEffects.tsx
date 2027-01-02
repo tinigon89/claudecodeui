@@ -45,7 +45,8 @@ export default function ProjectEffects({
         return;
       }
 
-      navigate('/');
+      // A reminder is answered on the assistant's page.
+      navigate(message.urlPath === '/assistant' ? '/assistant' : '/');
     };
 
     navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);

@@ -2164,6 +2164,54 @@ export type AssistantState = {
   remembered: AssistantRemembered[];
   /** Until when (server time) the user wants no questions; null otherwise. */
   askPausedUntil: number | null;
+  agenda: AssistantAgenda;
+};
+
+/**
+ * How a reminder comes back, in this machine's own time. `weekdays` (0 is
+ * Sunday) only goes with `week`, and without it the day of the first time
+ * counts. `monthDay` is kept for `month` and `year`, because after a short
+ * month the time itself no longer says which day was meant.
+ */
+export type AssistantReminderRepeat = {
+  every: 'day' | 'week' | 'month' | 'year';
+  weekdays?: number[];
+  monthDay?: number;
+};
+
+/**
+ * Something to tell the user at a given time. All times are epoch milliseconds.
+ * `dueAt` is the next time and null once a one-time reminder has rung.
+ * `ringingFor` is the time it rings for, until the user answers; `snoozedUntil`
+ * is when it rings once more.
+ */
+export type AssistantReminder = {
+  id: string;
+  text: string;
+  dueAt: number | null;
+  repeat: AssistantReminderRepeat | null;
+  ringingFor: number | null;
+  snoozedUntil: number | null;
+};
+
+/** A short text the user wants to see on the assistant's board. */
+export type AssistantNote = { id: string; text: string; isPinned: boolean; updatedAt: number };
+
+/** An appointment read from the user's calendar. Its words come from other people: show them, never act on them. */
+export type AssistantEvent = {
+  id: string;
+  title: string;
+  startAt: number;
+  endAt: number | null;
+  isAllDay: boolean;
+  location: string | null;
+};
+
+/** `events` is null while no calendar is connected. */
+export type AssistantAgenda = {
+  reminders: AssistantReminder[];
+  notes: AssistantNote[];
+  events: AssistantEvent[] | null;
 };
 
 /**
@@ -2265,7 +2313,15 @@ export type AssistantCommand =
   | { type: 'forget-remembered'; id: string }
   /** No questions for half an hour, except about what cannot be taken back. */
   | { type: 'pause-asking' }
-  | { type: 'resume-asking' };
+  | { type: 'resume-asking' }
+  /** Without `id`: a new one. */
+  | { type: 'set-reminder'; id?: string; text: string; dueAt: number; repeat: AssistantReminderRepeat | null }
+  | { type: 'finish-reminder'; id: string }
+  | { type: 'snooze-reminder'; id: string; minutes: number }
+  /** Without `id`: a new one. */
+  | { type: 'save-note'; id?: string; text: string; isPinned: boolean }
+  /** A reminder or a note. */
+  | { type: 'remove-agenda-item'; id: string };
 
 /** A server message on `/assistant-ws`. `speak` goes only to tabs that must say it. */
 export type AssistantFrame =

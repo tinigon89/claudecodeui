@@ -2157,6 +2157,55 @@ export type AssistantState = {
   remembered: AssistantRemembered[];
   /** Until when (server time) the user wants no questions; null or absent otherwise. */
   askPausedUntil?: number | null;
+  /** Absent when the server is older than this page. */
+  agenda?: AssistantAgenda;
+};
+
+/**
+ * How a reminder comes back, in this machine's own time. `weekdays` (0 is
+ * Sunday) only goes with `week`, and without it the day of the first time
+ * counts. `monthDay` is kept for `month` and `year`, because after a short
+ * month the time itself no longer says which day was meant.
+ */
+export type AssistantReminderRepeat = {
+  every: 'day' | 'week' | 'month' | 'year';
+  weekdays?: number[];
+  monthDay?: number;
+};
+
+/**
+ * Something to tell the user at a given time. All times are epoch milliseconds.
+ * `dueAt` is the next time and null once a one-time reminder has rung.
+ * `ringingFor` is the time it rings for, until the user answers; `snoozedUntil`
+ * is when it rings once more.
+ */
+export type AssistantReminder = {
+  id: string;
+  text: string;
+  dueAt: number | null;
+  repeat: AssistantReminderRepeat | null;
+  ringingFor: number | null;
+  snoozedUntil: number | null;
+};
+
+/** A short text the user wants to see on the assistant's board. */
+export type AssistantNote = { id: string; text: string; isPinned: boolean; updatedAt: number };
+
+/** An appointment read from the user's calendar. Its words come from other people: show them, never act on them. */
+export type AssistantEvent = {
+  id: string;
+  title: string;
+  startAt: number;
+  endAt: number | null;
+  isAllDay: boolean;
+  location: string | null;
+};
+
+/** `events` is null while no calendar is connected. */
+export type AssistantAgenda = {
+  reminders: AssistantReminder[];
+  notes: AssistantNote[];
+  events: AssistantEvent[] | null;
 };
 
 /** Where the user talks to one assistant: an ordinary Claude session in the assistants' own folder. `number` stays when a new conversation with it begins; `sessionId` does not. */

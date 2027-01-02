@@ -32,7 +32,11 @@ const FREE_TOOLS = new Set([
 ]);
 /** These put their own question to the user, which already is the approval. */
 const INTERACTIVE_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
-const FREE_ASSISTANT_TOOLS = new Set(['get_board', 'list_projects', 'list_sessions', 'read_session']);
+const FREE_ASSISTANT_TOOLS = new Set([
+  'get_board', 'list_projects', 'list_sessions', 'read_session',
+  // The user's own reminders and notes: nothing leaves this machine, and what is removed can be brought back.
+  'get_agenda', 'set_reminder', 'finish_reminder', 'save_note', 'remove_item',
+]);
 /** Hands work to another session; its result comes back as a turn nobody typed. */
 const SEND_TOOL = `${ASSISTANT_TOOL_PREFIX}send_to_session`;
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);

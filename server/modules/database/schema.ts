@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 `;
 
-/** Migrations create the assistant board's finished sessions and playback devices. */
+/** Migrations create the assistant board's finished sessions, playback devices, reminders and notes. */
 export const ASSISTANT_TABLES_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS assistant_finished_sessions (
     -- One row per session: a session that finishes again replaces its result.
@@ -115,6 +115,24 @@ CREATE TABLE IF NOT EXISTS assistant_devices (
     name TEXT NOT NULL,
     selected INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
+);
+-- Times are epoch milliseconds. What is removed stays for a while, so that it can be brought back.
+CREATE TABLE IF NOT EXISTS assistant_reminders (
+    id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    due_at INTEGER,
+    -- JSON of AssistantReminderRepeat.
+    repeat TEXT,
+    ringing_for INTEGER,
+    snoozed_until INTEGER,
+    removed_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS assistant_notes (
+    id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    removed_at INTEGER
 );
 `;
 

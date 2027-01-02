@@ -12,7 +12,7 @@ import { speakVietnamese, stopVietnameseSpeech, unlockVietnameseSpeech } from '@
 import { useAuth, useIsMember } from '@/modules/auth';
 import { buildWebSocketUrl } from '@/shared/context/WebSocketContext';
 import { setAssistantVoiceActive } from '@/shared/spokenSessionNames';
-import type { AssistantChat, AssistantFrame, AssistantState } from '@/shared/types';
+import type { AssistantChat, AssistantFrame, AssistantReminderRepeat, AssistantState } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { setAssistantVoice } from '@/shared/voiceConfig';
 
@@ -73,6 +73,15 @@ type AssistantContextType = {
   /** No questions for half an hour, except about what cannot be taken back. */
   pauseAsking: () => void;
   resumeAsking: () => void;
+  /** Adds a reminder, or replaces the one with `id`. */
+  setReminder: (reminder: { id?: string; text: string; dueAt: number; repeat: AssistantReminderRepeat | null }) => void;
+  finishReminder: (id: string) => void;
+  /** Only while it rings. */
+  snoozeReminder: (id: string, minutes: number) => void;
+  /** Adds a note, or replaces the one with `id`. */
+  saveNote: (note: { id?: string; text: string; isPinned: boolean }) => void;
+  /** Takes off a reminder or a note. */
+  removeAgendaItem: (id: string) => void;
   /** Something is being read out on this tab, or is about to be. */
   isSpeaking: boolean;
   /** Counts the answers read out here; it rises when one has ended, was cut off, or could not be read. */
@@ -355,6 +364,11 @@ export function AssistantProvider({ openSessionId, isPageOpen, children }: {
     forgetRemembered: (id) => send({ type: 'forget-remembered', id }),
     pauseAsking: () => send({ type: 'pause-asking' }),
     resumeAsking: () => send({ type: 'resume-asking' }),
+    setReminder: (reminder) => send({ type: 'set-reminder', ...reminder }),
+    finishReminder: (id) => send({ type: 'finish-reminder', id }),
+    snoozeReminder: (id, minutes) => send({ type: 'snooze-reminder', id, minutes }),
+    saveNote: (note) => send({ type: 'save-note', ...note }),
+    removeAgendaItem: (id) => send({ type: 'remove-agenda-item', id }),
     isSpeaking: speakingCount > 0,
     repliesRead,
     startCall: () => send({ type: 'start-call', sessionId: chat?.sessionId }),

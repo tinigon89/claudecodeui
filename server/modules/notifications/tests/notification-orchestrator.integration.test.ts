@@ -63,6 +63,14 @@ test('notification payload uses the app session id for a provider session id', a
   });
 });
 
+test('a reminder is shown in the words of the user and leads to the assistant', () => {
+  const payload = buildNotificationPayload(createNotificationEvent({
+    provider: 'system', code: 'assistant.reminder', meta: { text: 'gọi khách', reminderId: 'r1' },
+  }));
+  assert.deepEqual([payload.title, payload.body], ['Nhắc nhở', 'gọi khách']);
+  assert.deepEqual([payload.data.path, payload.data.sessionId, payload.data.tag], ['/assistant', null, 'assistant:reminder:r1']);
+});
+
 const APPLE_DEVICE_TOKEN = 'QAbCdEfGhIjKlMnOpQrStUvWxYz0123456789fakeDeviceToken';
 const APPLE_ENDPOINT = `https://web.push.apple.com/${APPLE_DEVICE_TOKEN}`;
 
